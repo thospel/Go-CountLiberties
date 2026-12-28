@@ -41,7 +41,9 @@ The program needs
 
 The default version of the program supports board heights up to 20 (so it can easily work out the answer for a 19 x 19 board). The compile time variable `MAX_SIZE` in *CountLiberties.xs* can be increased up to 24 to answer the question for heights up to 24. The drawback is that in that case only 8 instead of 16 bits are available to record how a solution got constructed, so recovering an actual solution (the `--solution` option) will take a lot longer.
 
-The algorithm in principle also works for boards higher than 24 rows but the current code would have to be changed. Memory usage and speed also become quite painful at this point. The general rule of the answer also seems quite clear by this point, so I currently have no plans to implement larger boards.
+The option `--count_chains` selects a different method which does not depend on `MAX_SIZE` and supports heights up to 31, as long as you have enough memory. It is much faster and needs much less memory (on 4 cores height 19 takes about 10 seconds and 40 MB, height 24 half an hour and 1.1 GB), but it can not show a solution yet, so it can not be combined with `--solution`. See [invocation](invocation.md) for what this method proves.
+
+Without `--count_chains` the algorithm in principle also works for boards higher than 24 rows but the current code would have to be changed. Memory usage and speed also become quite painful at this point. Boards higher than 31 rows would need a change to the code of `--count_chains` too, and far more memory than a normal computer has. The general rule of the answer also seems quite clear by this point, so I currently have no plans to implement even larger boards.
 
 Then do:
 
@@ -588,7 +590,7 @@ sub liberties {
 }
 ```
 
-This code exactly duplicates the results table. In fact it's used in the *count_liberties* program to calculate the lower bound. The lower bound is reached by an actual group, so if the program finds a smaller maximum it stops with a program error. If it finds a larger maximum the program prints a warning that the hypothesis fails and continues.
+This code exactly duplicates the results table. In fact it's used in the *count_liberties* program to calculate the lower bound. The lower bound is reached by an actual group, so if the program finds a smaller maximum it stops with a program error. If it finds a larger maximum the program prints a warning that the hypothesis fails and continues. With `--count_chains` a larger maximum is not certain to belong to a single group, so then the program stops with the message `NOT PROVEN` and the height and width where it happened.
 
 [perl]: https://www.perl.org/
 [debian]: https://www.debian.org/

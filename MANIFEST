@@ -20,6 +20,7 @@ revision.cpp.in
 t/00_load.t
 t/01_syntax.t
 t/02_strict.t
+t/03_count_chains.t
 t/TestDrive.pm
 typemap
 version_check
