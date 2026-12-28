@@ -285,44 +285,10 @@ NOINLINE void sys_fatal(std::string message) {
     fatal(message);
 }
 
-// Only call on unsigned types or be sure that the top bit is not set
-template <class any>
-ALWAYS_INLINE int clz(any x) {
-#ifdef __GNUC__
-    if (sizeof(x) == sizeof(unsigned int))
-        return __builtin_clz(x);
-    if (sizeof(x) == sizeof(unsigned long))
-        return __builtin_clzl(x);
-    if (sizeof(x) == sizeof(unsigned long long))
-        return __builtin_clzll(x);
-#endif /* __GNUC__ */
-    int r = sizeof(x) * CHAR_BIT - 1;
-    if (x >> 32) {
-        x >>= 32;
-        r -= 32;
-    }
-    if (x >> 16) {
-        x >>= 16;
-        r -= 16;
-    }
-    if (x >> 8) {
-        x >>= 8;
-        r -= 8;
-    }
-    if (x >> 4) {
-        x >>= 4;
-        r -= 4;
-    }
-    if (x >> 2) {
-        x >>= 2;
-        r -= 2;
-    }
-    if (x >> 1) {
-        // x >>= 1;
-        r -= 1;
-    }
-    return r;
-}
+// Number of 0 bits above the highest 1 bit. x may not be 0
+ALWAYS_INLINE int clz(unsigned int       x) { return __builtin_clz(x);   }
+ALWAYS_INLINE int clz(unsigned long      x) { return __builtin_clzl(x);  }
+ALWAYS_INLINE int clz(unsigned long long x) { return __builtin_clzll(x); }
 
 class CountLiberties {
   public:
@@ -1411,7 +1377,7 @@ class CountLiberties {
 
         // Main loop for each thread (except the main thread)
         // wait for commands, execute them, wait again
-        // exit if the command is finish()
+        // exit on the command FINISH, which stop_threads() sends
         void thread_loop(CountLiberties* count_liberties, ThreadData* thread_data);
         // Used by threads to pick up one unique unit of work
         // The job is in some datastructure indexed by the result of this call
@@ -1465,10 +1431,9 @@ class CountLiberties {
             pos_ = pos;
             operation_ = CALL_SYM_FINAL;
         }
-        // Next operation: exit all threads
-        void finish() {
-            operation_ = FINISH;
-        }
+        // Make all started threads leave thread_loop() and join them.
+        // The calling thread does no work for this
+        void stop_threads();
         uint save_execute(CountLiberties* count_liberties, Stones::value_type ttop = 1) {
             auto tmp = save_thread_;
             auto op = operation_;
@@ -2329,15 +2294,22 @@ CountLiberties::Threads::Threads(uint nr_threads, bool save_thread) :
 }
 
 CountLiberties::Threads::~Threads() {
-    if (threads_.size()) {
-        finish();
-        execute(nullptr, nr_threads());
-        for (auto& thread: threads_)
-            thread.join();
-    }
+    if (threads_.size()) stop_threads();
 #ifndef CONDITION_VARIABLE
     left_mutex_.unlock();
 #endif  /* CONDITION_VARIABLE */
+}
+
+void CountLiberties::Threads::stop_threads() {
+    operation_ = FINISH;
+    work_prepare();
+    threads_left_ = threads_.size();
+    for (uint t = save_thread_; t < nr_threads(); ++t)
+        work_start(threads_data_[t]);
+    // Without a saved thread the last thread to finish signals this
+    if (!save_thread_) work_done_wait();
+    for (auto& thread: threads_)
+        thread.join();
 }
 
 void CountLiberties::Threads::catch_exception() {
@@ -2386,8 +2358,6 @@ void CountLiberties::Threads::do_work(CountLiberties* count_liberties,
     try {
         _do_work(count_liberties, thread_data);
         return;
-    } catch(finish_exception &e) {
-        // Do nothing
     } catch(...) {
         catch_exception();
     }
@@ -4622,6 +4592,16 @@ class CountChains {
         std::vector<char *> by_lower_rows;
         // Number of columns of the patterns with MANY_COLUMNS or more columns
         std::unordered_map<Pattern, size_t> nr_if_many;
+
+        // Exchange the columns of two fronts without a temporary ColumnSet
+        void swap(ColumnSet& other) {
+            nr_by_pattern.swap(other.nr_by_pattern);
+            by_lower_rows.swap(other.by_lower_rows);
+            nr_if_many.swap(other.nr_if_many);
+        }
+        // Defined outside the class so it is not an inline function: nothing
+        // speed critical calls it, the compiler may call it or inline it
+        ~ColumnSet();
     };
     // Runs functions on all threads
     class Workers {
@@ -4957,6 +4937,8 @@ CountChains::CountChains(int height, uint nr_threads, bool save_thread) :
 
     clear();
 }
+
+CountChains::ColumnSet::~ColumnSet() = default;
 
 CountChains::~CountChains() {
     for (auto& being_made: being_made_by_thread_) stop_filling_column_memory(being_made);
@@ -5510,7 +5492,7 @@ void CountChains::add_point_pair(PointPair const& pair) {
         stop_filling_column_memory(being_made);
     });
 
-    std::swap(columns_, next_columns_);
+    columns_.swap(next_columns_);
     next_columns_.nr_if_many.clear();
     reference_liberties_ += max_new_liberties;
     nr_columns_ = 0;
@@ -5674,7 +5656,7 @@ void CountChains::drop_covered_by_more_stones(bool board_column_done) {
         stop_filling_column_memory(being_made);
     });
 
-    std::swap(columns_, next_columns_);
+    columns_.swap(next_columns_);
     next_columns_.nr_if_many.clear();
     reference_liberties_ = best_liberties;
     min_shortfall_ = 0;
