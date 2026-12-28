@@ -6,6 +6,7 @@ count\_liberties - Calculate the maximum number of liberties one group on a go b
 
     count_liberties --blib <other_options>
     count_liberties [--solution] [--quiet] [[<min_n>] <max_n>]
+    count_liberties [--count_chains] <other_options>
     count_liberties [--save_thread] [-t <threads>] [--threads <threads>] <other_options>
     count_liberties [--tcmalloc] [--jemalloc] [--llmalloc] [--libcmalloc] [--hugepages [mount_point]] <other_options>
     count_liberties [--map_load_factor <float>] [--topology_load_factor <float>]  <other_options>
@@ -34,9 +35,19 @@ If no arguments are given it runs for all board heights from 1 to the maximum su
 
     After working out the maximum number of liberties for a given board height also prints sample groups that reach this number of liberties for all board widths not greater than the height.
 
-    This is done by following back a trail of breadcrumbs from the final column to the initial one. However during the forward calculation the old states repeatedly get dropped to save memory. So instead the forward run is repeated again and again using more and more constraints from previous runs to zoom in on an actual solution. Once a solution for a given width is found it is cut on each column and checked if that happens to give a valid solution for a smaller board width. If so that is also printed as an "extra" solution. The program then doesn't have to bother to work out a solution for that board width since we already got one for free. The whole process is repeated until for all widths not larger than the height an example has been generated.
+    This is done by following back a trail of breadcrumbs from the final column to the initial one. However during the forward calculation the old states repeatedly get dropped to save memory. So instead the forward run is repeated again and again using more and more constraints from previous runs to zoom in on an actual solution. If such a run does not reach the known maximum it is done once more while keeping columns that are only equally good as others, which is slower but can not lose the maximum. Once a solution for a given width is found it is cut on each column and checked if that happens to give a valid solution for a smaller board width. If so that is also printed as an "extra" solution. The program then doesn't have to bother to work out a solution for that board width since we already got one for free. The whole process is repeated until for all widths not larger than the height an example has been generated.
 
     Which solution will be found is not deterministic if there is more than one thread.
+
+- --count\_chains
+
+    Use a method that only remembers how many separate chains of stones the last known points contain instead of which stones are connected. This gives the same results but is a lot faster and uses a lot less memory. It works for board heights up to `31`, if you have enough memory and patience. A warning is given if the program probably needs more memory than is available.
+
+    In principle this method could combine stones that can never become one group and give a number that is too high, but never one that is too low. So the result is proven if there is a group with that number of liberties, which is the case if it is equal to the lower bound that the program knows for each board size. If the number is higher the program stops with the message `NOT PROVEN` and the height and width where it happened.
+
+    The memory in the output lines is the most memory the program really used up to that point (without this option it is the size of the address space).
+
+    This option can not be combined with [--solution](#solution) yet. It also can not be combined with `--stats`, `--dump`, `--debug_max_size`, `--debug_history`, `--history_bits`, `--map_load_factor` and `--topology_load_factor`.
 
 - --quiet
 
