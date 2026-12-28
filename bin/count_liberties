@@ -192,7 +192,7 @@ if ($restart) {
         die "Don't know how to use huge pages with libcmalloc" if $libcmalloc;
         if ($hugepages eq "") {
             my $mount_file = "/proc/mounts";
-            open(my $fh, $mount_file) || die "Could not open 'mount_file': $!";
+            open(my $fh, $mount_file) || die "Could not open '$mount_file': $!";
             local $_;
             my @places;
             while (<$fh>) {
@@ -215,9 +215,9 @@ if ($restart) {
         stat($hugepages) || die "Could not stat '$hugepages': $!\n";
         -w _ || die "Do not have write access on '$hugepages'\n";
         my $nr_huge_file = "/proc/sys/vm/nr_hugepages";
-        open(my $fh, $nr_huge_file) || die "Could not open 'nr_huge_file': $!";
+        open(my $fh, $nr_huge_file) || die "Could not open '$nr_huge_file': $!";
         my $n = <$fh>;
-        defined $n || die "Could not read from 'nr_huge_file'";
+        defined $n || die "Could not read from '$nr_huge_file'";
         $n =~ /^([0-9]+)\s*$/ || die "Non number from '$nr_huge_file': $n";
         $1 > 0 || die "$nr_huge_file should contain a positive number";
 
@@ -310,7 +310,7 @@ my $compiled_history_bits = Go::CountLiberties->history_bits ||
 $history_bits = $compiled_history_bits if !defined $history_bits;
 $history_bits > 0 || die "history_bits must be > 0";
 $history_bits <= $compiled_history_bits || die "history_bits must be <= the compiled in value of $compiled_history_bits";
-die "Paranoia must generalize" if $paranoid_file && !$generalize;
+die "--paranoid must generalize" if $paranoid_file && !$generalize;
 my $paranoid_mode = ":raw";
 if ($paranoid_file && $paranoid_file =~ /\.gz\z/) {
     require PerlIO::gzip;
@@ -598,7 +598,7 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                 }
 
                 if ($sweep == 0 || $x == $target_width) {
-                    die "At target column $x during processing but lost the solution (sweep=$sweep, [$x, $height]" if $counter->no_solution;
+                    die "At target column $x during processing but lost the solution (sweep=$sweep, [$x, $height])" if $counter->no_solution;
                     die "Lost the maximum at width $x [got, ", $counter->maximum, " expected $max[$x-1]" if $max[$x-1] != $counter->maximum;
                 }
 
@@ -825,7 +825,7 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
     if ($solution) {
         my $total_period      = time  - $total_start;
         my $total_user_period = times - $total_user_start;
-        printf(" Generated all boards with heighth %2d: (%d * %.1fs user, %.1fs real)\n",
+        printf(" Generated all boards with height %2d: (%d * %.1fs user, %.1fs real)\n",
                $height, $nr_threads, $total_user_period / $nr_threads, $total_period);
     }
 }
@@ -857,10 +857,10 @@ count_liberties - Calculate the maximum number of liberties one group on a go bo
 =head1 SYNOPSIS
 
   count_liberties --blib <other_options>
-  count_liberties [--solution] [--quiet] [[<min_n>] <maxn>]
+  count_liberties [--solution] [--quiet] [[<min_n>] <max_n>]
   count_liberties [--save_thread] [-t <threads>] [--threads <threads>] <other_options>
   count_liberties [--tcmalloc] [--jemalloc] [--llmalloc] [--libcmalloc] [--hugepages [mount_point]] <other_options>
-  count_liberties [map_load_factor <float>] [topology_load_factor <float>]  <other_options>
+  count_liberties [--map_load_factor <float>] [--topology_load_factor <float>]  <other_options>
   count_liberties [--generalize] [--paranoid <file>] <other_options>
   count_liberties [--html <file>] <other_options>
   count_liberties [--stats] [--dump] <other_options>
@@ -888,7 +888,7 @@ Add this option to load libraries from the current compilation directory instead
 
 After working out the maximum number of liberties for a given board height also prints sample groups that reach this number of liberties for all board widths not greater than the height.
 
-This is done by following back a trail of breadcrumbs from the final column to the initital one. However during the forward calculation the old states repeatedly get dropped to save memory. So instead the forward run is repeated again and again using more and more constraints from previous runs to zoom in on an actual solution. Once a solution for a given width is found it is cut on each column and checked if that happens to give a valid solution for a smaller board width. If so that is also printed as an "extra" solution. The program then doesn't have to bother to work out a solution for that board width since we already got one for free. The whole process is repeated until for all widths not larger than the height an example has been generated.
+This is done by following back a trail of breadcrumbs from the final column to the initial one. However during the forward calculation the old states repeatedly get dropped to save memory. So instead the forward run is repeated again and again using more and more constraints from previous runs to zoom in on an actual solution. Once a solution for a given width is found it is cut on each column and checked if that happens to give a valid solution for a smaller board width. If so that is also printed as an "extra" solution. The program then doesn't have to bother to work out a solution for that board width since we already got one for free. The whole process is repeated until for all widths not larger than the height an example has been generated.
 
 Which solution will be found is not deterministic if there is more than one thread.
 
@@ -924,7 +924,7 @@ Use L<llmalloc|https://locklessinc.com/install_linux.shtml> as memory allocator.
 
 =item X<libcmalloc>--libcmalloc
 
-Use standard libc malloc as memory allocator. If this option is not given the program tries to find any of the previously mentioned mallocs and use that. Only if none of them is found does it fall back to standfard libc malloc.
+Use standard libc malloc as memory allocator. If this option is not given the program tries to find any of the previously mentioned mallocs and use that. Only if none of them is found does it fall back to standard libc malloc.
 
 =item X<hugepages>--hugepages [mount_point]
 
@@ -942,15 +942,15 @@ The load at which an internal datastructure resizes
 
 =item X<generalize>--generalize
 
-Determine the general rule. This means the program keeps widening the board until the exact same column topology set repeats. Since each column topology set is follows exactly from the previous one this means from now on the columns keep repeating with a fixed growth pattern of the liberties.
+Determine the general rule. This means the program keeps widening the board until the exact same column topology set repeats. Since each column topology set follows exactly from the previous one this means from now on the columns keep repeating with a fixed growth pattern of the liberties.
 
-By default the column sets are only compared using their hash signature. In principle this could give a false positive. While this is insanely unlikely (the chance your computer makes a mistake is higher), you can force a complete set compare by giving the L<paranoia option|/paranoia>.
+By default the column sets are only compared using their hash signature. In principle this could give a false positive. While this is insanely unlikely (the chance your computer makes a mistake is higher), you can force a complete set compare by giving the L<paranoid option|/paranoid>.
 
-=item X<paranoid>--paranoia <file>
+=item X<paranoid>--paranoid <file>
 
-If this option is given (while L<generalize"/generalize> is true) the column set is written to the given file as soon as a hash signature repeats. The program then still keeps widening the board until the same signature is seen again. Then the file is read and compares to the column set. If they are different (which means we had a hash collision) the program dies with an error message. Otherwise it writes that general has been verified).
+If this option is given (while L<--generalize|/generalize> is true) the column set is written to the given file as soon as a hash signature repeats. The program then still keeps widening the board until the same signature is seen again. Then the file is read and compared to the column set. If they are different (which means we had a hash collision) the program dies with an error message. Otherwise it writes that the general rule has been verified.
 
-If the given filename ends on C<.gz> the program will use module L<PerlIO::gzip|PerlIO::gzip> to compress/decompress the file. This saves roughly half of the disk space for large boards.
+If the given filename ends in C<.gz> the program will use module L<PerlIO::gzip|PerlIO::gzip> to compress/decompress the file. This saves roughly half of the disk space for large boards.
 
 Only with this option is the proof that the general rule for a board height works for B<every> board width absolutely complete.
 
@@ -962,7 +962,7 @@ Also write output to the given file as HTML.
 
 Development option
 
-Print out some information about each inbetween state while a column is moved to the right
+Print out some information about each intermediate state while a column is moved to the right
 
 =item X<dump>--dump
 

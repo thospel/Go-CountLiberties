@@ -28,14 +28,14 @@ die "Could not parse your command line. Try $0 -h\n" unless
 
 if ($debug) {
     $stack_protector = 1;
-    # I Don't know how to get sanitize to work with shared libraries
+    # I don't know how to get sanitize to work with shared libraries
     # $sanitize_undefined = 1;
 }
 $aligned_new = $aligned_new ? " -faligned-new" : "";
 $gprof = $gprof ? " -pg" : "";
 my $lib_gcov = $gcov ? " -lgcov" : "";
 $gcov  = $gcov ? " -fprofile-arcs -ftest-coverage" : "";
-# I Don't know how to get sanitize to work with shared libraries
+# I don't know how to get sanitize to work with shared libraries
 # my $lib_asan = $sanitize_undefined ? " -fsanitize=undefined -static-libasan" : "";
 my $lib_asan = "";
 $sanitize_undefined  = $sanitize_undefined ? " -fsanitize=undefined" : "";

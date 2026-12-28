@@ -35,20 +35,20 @@ The program needs
 
   On [debian linux][debian] install with `apt install libjemalloc-dev`
 
-* Optionally [lock less malloc][lockless]
+* Optionally [lockless malloc][lockless]
 
   There is no debian package, instead follow [these instructions][llmalloc]
 
 The default version of the program supports board heights up to 20 (so it can easily work out the answer for a 19 x 19 board). The compile time variable `MAX_SIZE` in *CountLiberties.xs* can be increased up to 24 to answer the question for heights up to 24. The drawback is that in that case only 8 instead of 16 bits are available to record how a solution got constructed, so recovering an actual solution (the `--solution` option) will take a lot longer.
 
-The algorithm in principle also works for boards higher than 24 rows but the current code would have to changed. Memory usage and speed also become quite painful at this point. The general rule of the answer also seems quite clear by this point, so I currently have no plans to implement larger boards.
+The algorithm in principle also works for boards higher than 24 rows but the current code would have to be changed. Memory usage and speed also become quite painful at this point. The general rule of the answer also seems quite clear by this point, so I currently have no plans to implement larger boards.
 
 Then do:
 
     perl Makefile.PL -y         # Prepare setup
     make                        # Actual compilation
     make test                   # Placeholder. No interesting tests are done
-    make install                # Works, but why pollute you system ?
+    make install                # Works, but why pollute your system ?
                                 # You can use the --blib option to run from the
                                 # compilation directory instead
 
@@ -88,7 +88,7 @@ In the top line
 
     git revision 50691f8874bc62d23ae3e677e38fc50d5073a724, parent 5e67688a84d445b6fbc5e9a99426b6d41228334d
 
-*parent* `5e67688a84d445b6fbc5e9a99426b6d41228334d` is the git revision id of the last commit that was done before the code was compiled. The compilation may however not have been done on an unchanged checkout. The *revision* `50691f8874bc62d23ae3e677e38fc50d5073a724` is a SHA1 hash over the state of the files known to git at the moment the compilation was done. It may look a like a git revision id, but it isn't. It is however deterministic, so it can be used to make sure that two outputs were generated using a program based on the exact same source files.
+*parent* `5e67688a84d445b6fbc5e9a99426b6d41228334d` is the git revision id of the last commit that was done before the code was compiled. The compilation may however not have been done on an unchanged checkout. The *revision* `50691f8874bc62d23ae3e677e38fc50d5073a724` is a SHA1 hash over the state of the files known to git at the moment the compilation was done. It may look like a git revision id, but it isn't. It is however deterministic, so it can be used to make sure that two outputs were generated using a program based on the exact same source files.
 
 The next line
 
@@ -98,7 +98,7 @@ indicates that the program will now look for the maximum number of liberties a g
 
 It will also do a prediction about in what range the answer will fall for a square board (7 x 7). The maximum is based on:
 
-1. A straight string stones:
+1. A straight string of stones:
 
         ....
        .XXXX.        liberties = 2 * stones + 2
@@ -124,13 +124,13 @@ Since liberties must be an integer that gives
 
     liberties ≤ 33
 
-The lower bound of `29` is based on the group patterns given later in this text. The hypothesis is that these values are optimal, but even if not they at least give a group that realizes that number of of liberties.
+The lower bound of `29` is based on the group patterns given later in this text. The hypothesis is that these values are optimal, but even if not they at least give a group that realizes that number of liberties.
 
 Next you get a number of lines like:
 
      width  5:  20 (   1.2 s,        88 columns, 51B0941288AB0A2D sig,    61896 KiB)
 
-This indicates that on the 5 x 7 board a group has at most 20 liberties. It took the program 1.2 seconds to reach that conclusion (starting from the information it had already collected about the 4 x 7 board). At the end of this calculation the program was using [`61896 KiB`][kibibyte] of memory (though this may include memory it isn't really using but has not been given back to the operating system). The last column on this 5 x 7 board can be in `88` different states (a state is a sequence of filled or empty intersection combined with how they are topologically connected and which empty intersections are liberties taking into account top/down symmetry). The `51B0941288AB0A2D` is a hash over all these possible columns. The word `sig` stands for *signature*.
+This indicates that on the 5 x 7 board a group has at most 20 liberties. It took the program 1.2 seconds to reach that conclusion (starting from the information it had already collected about the 4 x 7 board). At the end of this calculation the program was using [`61896 KiB`][kibibyte] of memory (though this may include memory it isn't really using but has not been given back to the operating system). The last column on this 5 x 7 board can be in `88` different states (a state is a sequence of filled or empty intersections combined with how they are topologically connected and which empty intersections are liberties taking into account top/down symmetry). The `51B0941288AB0A2D` is a hash over all these possible columns. The word `sig` stands for *signature*.
 
 These output lines will be repeated until the first time the final board column has the same hash as some earlier final board column. In this example that happens for the 10 x 7 board which has the same hash as the 7 x 7 board. This means we can stop now since from now on the pattern for columns 7 to 9 will repeat. Possible columns for 7 x 7 will be the same as for 10 x 7, 13 x 7, 16 x 7 etc. Possible columns for 8 x 7 will be the same as for 11 x 7, 14 x 7 etc. And the number of liberties will keep growing, but in the same repeated pattern. So from width 7 to 8 the number of liberties increases by `+4 = 33-29`, from width 8 to 9 it increases by `+6 = 39-33` and from width 9 to 10 it increases by `+3 = 42-39`. And these increases will repeat in the same pattern, so width 10 to 11 will be +4 again (so `45=42+3` liberties), width 11 to 12 will be +6 (so `51=45+6` liberties) and width 12 to 13 will be +3 (so `54=51+3` liberties). This pattern of `+4,+6,+3` will repeat ad infinitum.
 
@@ -142,11 +142,11 @@ So the final line
 
 tells us this general rule and also that the total runtime was 1.5 seconds (wallclock time) and that each thread worked on average for 1.2 seconds for the user program. So assuming 4 logical CPUs we kept our processor busy on our program for 1.2/1.5 = 80% of the time.
 
-The first repeated column set can happen before after or exactly when the width is equal to the height. If repetition already happens before the square board and you have given the `--solution` option it will continue calculating columns and giving output lines until the square board is reached because it needs to build up history to be able to give examples of all board widths up to the square board. Notice that this first repeated column must happen at some point (since there are only a finite number of possible column states) but there is no directly obvious reason why this shouldn't take very long. The program however only supports board heights up to 24 and the worst case is needing to go up to column 28 (for height 24).
+The first repeated column set can happen before, after or exactly when the width is equal to the height. If repetition already happens before the square board and you have given the `--solution` option it will continue calculating columns and giving output lines until the square board is reached because it needs to build up history to be able to give examples of all board widths up to the square board. Notice that this first repeated column must happen at some point (since there are only a finite number of possible column states) but there is no directly obvious reason why this shouldn't take very long. The program however only supports board heights up to 24 and the worst case is needing to go up to column 28 (for height 24).
 
 Strictly speaking the program doesn't detect that the set of column states repeats, only that the hash of the set of column states repeats, so the detection of repeated patterns could be based on false positives (hash collision). You can use the `--paranoid` option to close this loophole. With that option it writes the complete set of column states to a file as soon as a signature is repeated and then keeps running until the signature is repeated again. Then it checks the latest set of column states against that file and gives an error if they differ.
 
-If the `--solution` option is given a phase starts where the program will show a sample group that realizes the maximum number of liberties for all board widths ≤ board height. It mostly tries to work backwards from the square board to the width 1 board. Unfortunately by the time the program printed the information about the last column, it has (mostly) forgotten anything it knew about the previous columns. However the internal datastructures have some unused bits in which the program records a little bit of information about how for a given column the highest amount of liberties can be reached. These bits record whether some positions are filled with a stone or not. For a m x n board it will need `m*n` bits to fully know the group layout. So the program will now repeatedly do the forward deduction from column 1 to the target width using the bits (stone or empty) it already knows to work out the value of some unknown bits. Since less and less columns will be allowed by the already known bits the sets of possible columns will get smaller and smaller and the runs will become faster and faster.
+If the `--solution` option is given a phase starts where the program will show a sample group that realizes the maximum number of liberties for all board widths ≤ board height. It mostly tries to work backwards from the square board to the width 1 board. Unfortunately by the time the program printed the information about the last column, it has (mostly) forgotten anything it knew about the previous columns. However the internal datastructures have some unused bits in which the program records a little bit of information about how for a given column the highest amount of liberties can be reached. These bits record whether some positions are filled with a stone or not. For an m x n board it will need `m*n` bits to fully know the group layout. So the program will now repeatedly do the forward deduction from column 1 to the target width using the bits (stone or empty) it already knows to work out the value of some unknown bits. Since fewer and fewer columns will be allowed by the already known bits the sets of possible columns will get smaller and smaller and the runs will become faster and faster.
 
 For the first repeat run the program decides to work out a solution for the 7 x 7 board and (though it doesn't say so) could already deduce 21 bits and still needs 28 bits (`21+28=49=7*7`). The output for the first new forward run is:
 
@@ -159,9 +159,9 @@ For the first repeat run the program decides to work out a solution for the 7 x 
      width  7:  29 (   0.0 s,         6 columns, 6B28D71943FAE766 sig,    61896 KiB)
        7x 7: 29 (4 * 0.0s user, 0.0s real), still need 12 bits
 
-The lines basically mean the same thing as during the initial run. You can however see that due to the constraint of the already known bits the possible number of columns at each board width may be lower. The highest number of liberties found for intermediate board width can be wrong now. For example the 6 x 7 board can have at most `24` liberties instead of the correct answer of `26`. This is because the program is applying the constraints for the solution on a 7 x 7 board and none of the optimal solutions for a 6 x 7 board are compatible with that. Compatible layouts can do no better than `24` liberties on a 6 x 7 board.
+The lines basically mean the same thing as during the initial run. You can however see that due to the constraint of the already known bits the possible number of columns at each board width may be lower. The highest number of liberties found for intermediate board widths can be wrong now. For example the 6 x 7 board can have at most `24` liberties instead of the correct answer of `26`. This is because the program is applying the constraints for the solution on a 7 x 7 board and none of the optimal solutions for a 6 x 7 board are compatible with that. Compatible layouts can do no better than `24` liberties on a 6 x 7 board.
 
-After this there are still 12 unknown bits, meaning there are 12 intersections where the program still doesn't know it should put a stone or not. Since this version of the code will gain at least 16 bits per run this means the next run will be the last one. The output is:
+After this there are still 12 unknown bits, meaning there are 12 intersections where the program still doesn't know whether it should put a stone or not. Since this version of the code will gain at least 16 bits per run this means the next run will be the last one. The output is:
 
        7x 7: 29 (4 * 0.0s user, 0.0s real), still need 12 bits
      width  1:   2 (   0.0 s,         4 columns, 506F284BFE0E5A1C sig,    61896 KiB)
@@ -173,7 +173,7 @@ After this there are still 12 unknown bits, meaning there are 12 intersections w
      width  7:  29 (   0.0 s,         1 columns, 7A5FCB6CEF879B9C sig,    61896 KiB)
        7x 7: 29 (4 * 0.0s user, 0.0s real)
 
-At this point the program knows an optimal layout for the 7 x 7 board. It will however check to see that if it cuts this solution at columns 1, 2, 3 etc if that also happens to give one of the optimal solutions for that board width. It didn't really optimize for this, but quite often the program gets lucky. That is the case here and it got the 2 x 7, 4 x 7 and 5 x 7 boards for free. These are printed first:
+At this point the program knows an optimal layout for the 7 x 7 board. It will however check to see whether, if it cuts this solution at columns 1, 2, 3 etc, that also happens to give one of the optimal solutions for that board width. It didn't really optimize for this, but quite often the program gets lucky. That is the case here and it got the 2 x 7, 4 x 7 and 5 x 7 boards for free. These are printed first:
 
     Extra solution 2x7: 7 liberties
     ****
@@ -424,7 +424,7 @@ Consider m x n boards with `m ≤ n`. We then have as cases:
                       ***********   *.O..O..O.*   *.O..O..O..O.*
                                     ***********   **************
 
-    So the preference is to make the connecting bar run along the short side of board if that short side has a width that is a multiples of 3. This sequence generalizes well and gives:
+    So the preference is to make the connecting bar run along the short side of the board if that short side has a width that is a multiple of 3. This sequence generalizes well and gives:
 
     * `n`: `m(2n-1)/3`
 
@@ -499,7 +499,7 @@ Consider m x n boards with `m ≤ n`. We then have as cases:
         *...................*   *.O..O..O..O..O...O.*
         *********************   *********************
 
-    All these sequences generalizes well and give:
+    All these sequences generalize well and give:
 
     * `n`: `(n(2m-1)-m+3)/3 = ((2m-1)(2n-1)+5)/6`
 
@@ -598,4 +598,4 @@ This code exactly duplicates the results table. In fact it's used in the *count_
 [lockless]: https://locklessinc.com/
 [llmalloc]: https://locklessinc.com/install_linux.shtml
 [19x19]: http://i.imgur.com/m4YhgzI.png
-[kibibyte]: https://en.wikiyy.com/wiki/KiB
+[kibibyte]: https://en.wikipedia.org/wiki/KiB

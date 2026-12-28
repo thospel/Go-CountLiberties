@@ -161,7 +161,7 @@ perl concept of a namespace for globals.
 
 A package release with a certain package version number contains a number of
 modules and other files with their own version numbers. This module contains a
-history of which files with which versions where in which package release and
+history of which files with which versions were in which package release and
 also knows when the current package was released.
 
 This module contains a few simple methods to query this.
@@ -177,7 +177,7 @@ dependencies.
 
 =item X<release_time>$epoch_time = Go::CountLiberties::Package->release_time()
 
-Returns the the number of non-leap seconds since whatever time the system that
+Returns the number of non-leap seconds since whatever time the system that
 calls this function considers to be the epoch the last time
 L<release_pm|release_pm(1)> was run (even if that was on another system with a
 different epoch). Since the idea is to run L<release_pm|release_pm(1)> just

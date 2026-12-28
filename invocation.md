@@ -5,10 +5,10 @@ count\_liberties - Calculate the maximum number of liberties one group on a go b
 # SYNOPSIS
 
     count_liberties --blib <other_options>
-    count_liberties [--solution] [--quiet] [[<min_n>] <maxn>]
+    count_liberties [--solution] [--quiet] [[<min_n>] <max_n>]
     count_liberties [--save_thread] [-t <threads>] [--threads <threads>] <other_options>
     count_liberties [--tcmalloc] [--jemalloc] [--llmalloc] [--libcmalloc] [--hugepages [mount_point]] <other_options>
-    count_liberties [map_load_factor <float>] [topology_load_factor <float>]  <other_options>
+    count_liberties [--map_load_factor <float>] [--topology_load_factor <float>]  <other_options>
     count_liberties [--generalize] [--paranoid <file>] <other_options>
     count_liberties [--html <file>] <other_options>
     count_liberties [--stats] [--dump] <other_options>
@@ -34,7 +34,7 @@ If no arguments are given it runs for all board heights from 1 to the maximum su
 
     After working out the maximum number of liberties for a given board height also prints sample groups that reach this number of liberties for all board widths not greater than the height.
 
-    This is done by following back a trail of breadcrumbs from the final column to the initital one. However during the forward calculation the old states repeatedly get dropped to save memory. So instead the forward run is repeated again and again using more and more constraints from previous runs to zoom in on an actual solution. Once a solution for a given width is found it is cut on each column and checked if that happens to give a valid solution for a smaller board width. If so that is also printed as an "extra" solution. The program then doesn't have to bother to work out a solution for that board width since we already got one for free. The whole process is repeated until for all widths not larger than the height an example has been generated.
+    This is done by following back a trail of breadcrumbs from the final column to the initial one. However during the forward calculation the old states repeatedly get dropped to save memory. So instead the forward run is repeated again and again using more and more constraints from previous runs to zoom in on an actual solution. Once a solution for a given width is found it is cut on each column and checked if that happens to give a valid solution for a smaller board width. If so that is also printed as an "extra" solution. The program then doesn't have to bother to work out a solution for that board width since we already got one for free. The whole process is repeated until for all widths not larger than the height an example has been generated.
 
     Which solution will be found is not deterministic if there is more than one thread.
 
@@ -70,7 +70,7 @@ If no arguments are given it runs for all board heights from 1 to the maximum su
 
 - --libcmalloc
 
-    Use standard libc malloc as memory allocator. If this option is not given the program tries to find any of the previously mentioned mallocs and use that. Only if none of them is found does it fall back to standfard libc malloc.
+    Use standard libc malloc as memory allocator. If this option is not given the program tries to find any of the previously mentioned mallocs and use that. Only if none of them is found does it fall back to standard libc malloc.
 
 - --hugepages \[mount\_point\]
 
@@ -88,15 +88,15 @@ If no arguments are given it runs for all board heights from 1 to the maximum su
 
 - --generalize
 
-    Determine the general rule. This means the program keeps widening the board until the exact same column topology set repeats. Since each column topology set is follows exactly from the previous one this means from now on the columns keep repeating with a fixed growth pattern of the liberties.
+    Determine the general rule. This means the program keeps widening the board until the exact same column topology set repeats. Since each column topology set follows exactly from the previous one this means from now on the columns keep repeating with a fixed growth pattern of the liberties.
 
-    By default the column sets are only compared using their hash signature. In principle this could give a false positive. While this is insanely unlikely (the chance your computer makes a mistake is higher), you can force a complete set compare by giving the [paranoia option](#paranoia).
+    By default the column sets are only compared using their hash signature. In principle this could give a false positive. While this is insanely unlikely (the chance your computer makes a mistake is higher), you can force a complete set compare by giving the [paranoid option](#paranoid).
 
-- --paranoia &lt;file>
+- --paranoid &lt;file>
 
-    If this option is given (while ["generalize" in generalize"](https://metacpan.org/pod/generalize&#x22;#generalize) is true) the column set is written to the given file as soon as a hash signature repeats. The program then still keeps widening the board until the same signature is seen again. Then the file is read and compares to the column set. If they are different (which means we had a hash collision) the program dies with an error message. Otherwise it writes that general has been verified).
+    If this option is given (while [--generalize](#generalize) is true) the column set is written to the given file as soon as a hash signature repeats. The program then still keeps widening the board until the same signature is seen again. Then the file is read and compared to the column set. If they are different (which means we had a hash collision) the program dies with an error message. Otherwise it writes that the general rule has been verified.
 
-    If the given filename ends on `.gz` the program will use module [PerlIO::gzip](https://metacpan.org/pod/PerlIO::gzip) to compress/decompress the file. This saves roughly half of the disk space for large boards.
+    If the given filename ends in `.gz` the program will use module [PerlIO::gzip](https://metacpan.org/pod/PerlIO::gzip) to compress/decompress the file. This saves roughly half of the disk space for large boards.
 
     Only with this option is the proof that the general rule for a board height works for **every** board width absolutely complete.
 
@@ -108,7 +108,7 @@ If no arguments are given it runs for all board heights from 1 to the maximum su
 
     Development option
 
-    Print out some information about each inbetween state while a column is moved to the right
+    Print out some information about each intermediate state while a column is moved to the right
 
 - --dump
 

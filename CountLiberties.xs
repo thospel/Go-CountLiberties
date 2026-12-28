@@ -125,7 +125,7 @@ bool const PRUNE_LOOPS  = true;
  height < 3, otherwise it is better to shift the row one down. So from here on
  only consider boards with height >= 3 where the row is connected to another row
  Consider the left-most directly connected stone on the second row and the most
- the top row extends to the right. If this is to the right of the this left-most
+ the top row extends to the right. If this is to the right of this left-most
  connection to the second row the cases are:
 
   1.  There is also a connection to the second row at the extreme right:
@@ -146,7 +146,7 @@ bool const PRUNE_LOOPS  = true;
            ------
            XXXXXL
            X???L?
-          Consider 3 cases for the bottem right of the figure
+          Consider 3 cases for the bottom right of the figure
           2b1. A stone at the bottom right
                ------                                   ------
                XXXXXL Can never be optimal compared to  XXXXLL
@@ -165,12 +165,12 @@ bool const PRUNE_LOOPS  = true;
 
  So any extension to the right of the top row can be removed
  By symmetry any extension to the left can be removed too. So the only way
- the top (or bottom) row maybe need to be reached is as a column of width 1:
+ the top (or bottom) row may need to be reached is as a column of width 1:
            ---
             X
             X
  So the first thing PRUNE_SIDES does is:
-   A. if a stone on the top of bottom row, don't put a stone to the right
+   A. if a stone on the top or bottom row, don't put a stone to the right
 
  Next consider a top row vertex that is already known to be a liberty with a
  stone to the right:
@@ -183,7 +183,7 @@ bool const PRUNE_LOOPS  = true;
            ---
            LXL
             X?
- We can without loss (and possible gain) replace that with:
+ We can without loss (and possibly gain) replace that with:
            ---
            LLL
             XX
@@ -221,7 +221,7 @@ NOINLINE void sys_fatal(std::string message) {
     fatal(message);
 }
 
-// Only call on unsigned types or be sure that the top it is not set
+// Only call on unsigned types or be sure that the top bit is not set
 template <class any>
 ALWAYS_INLINE int clz(any x) {
 #ifdef __GNUC__
@@ -270,7 +270,7 @@ class CountLiberties {
         BLACK_UP	= 1,
         BLACK_DOWN	= 2,
         BLACK_UP_DOWN	= 3,
-	// EMPTY and LIBERTY must take postions 4 and 7 because they get
+	// EMPTY and LIBERTY must take positions 4 and 7 because they get
         // processed with STONE_MASK applied and therefore map to BLACK and
         // BLACK_UP_DOWN. And only these two don't change under bit reverse
         // We chose LIBERTY = 4 so that the initial "all liberties" has value 0
@@ -565,9 +565,9 @@ class CountLiberties {
                 // Take care! do not use if pos can be >= sizeof(uint64_t)
                 return Mask{mask << pos};
             }
-            // A mask targetting only the stone positions. This selects the part
+            // A mask targeting only the stone positions. This selects the part
             // that represents column topology (how the stones are connected)
-            // e.g stones "01001" becomes "yyyy0011000011xxxxxxx"
+            // e.g. stones "01001" becomes "yyyy0011000011xxxxxxx"
             // (yyy are 0 for out of board, xxx are 0 for history and bits)
             static Mask topology_mask(Stones::value_type index) {
                 uint64_t mask{0};
@@ -717,10 +717,10 @@ class CountLiberties {
         // Check if 2 compressed columns are completely equal
         // (including history and liberties)
         friend bool _equal(CompressedColumn const& lhs, CompressedColumn const& rhs);
-        // Check if a compressed columns comes before another
+        // Check if a compressed column comes before another
         // (only looking at Column bits, ignoring history and liberties)
         friend bool less(CompressedColumn const& lhs, CompressedColumn const& rhs);
-        // Check if a compressed columns comes before another
+        // Check if a compressed column comes before another
         // (looking at Column bits, then history and then liberties)
         friend bool _less(CompressedColumn const& lhs, CompressedColumn const& rhs);
       protected:
@@ -754,7 +754,7 @@ class CountLiberties {
       private:
         // The actual column data is in the COMPRESSED_SIZE MSBs
         // For Entry: liberties will be in the LSB
-        // For Entry: history bits will be inbetween,
+        // For Entry: history bits will be in between,
         //            byte [1, 8-COMPRESSED_SIZE-1]
         uint64_t value_;
     };
@@ -1215,7 +1215,7 @@ class CountLiberties {
             work_mutex_.unlock();
         }
 #endif /* CONDITION_VARIABLE */
-        // Allocate memory for the class hashes and the topologu hash
+        // Allocate memory for the class hashes and the topology hash
         void alloc_arenas(Entry*& ptr, size_t max_map, size_t max_topology) {
             maps_[0].alloc_arena(ptr, max_map);
             maps_[1].alloc_arena(ptr, max_map);
@@ -1252,7 +1252,7 @@ class CountLiberties {
         // Signal that operation_ is set and the thread can start
         std::condition_variable work_condition_;
 #endif /* CONDITION_VARIABLE */
-        std::mutex work_mutex_;		// Metex protecting operation_
+        std::mutex work_mutex_;		// Mutex protecting operation_
         int operation_;			// Command this thread is executing
     };
 
@@ -1351,7 +1351,7 @@ class CountLiberties {
         void thread_loop(CountLiberties* count_liberties, ThreadData* thread_data);
         // Used by threads to pick up one unique unit of work
         // The job is in some datastructure indexed by the result of this call
-        // If the returned index is negatibe there is no more work and the
+        // If the returned index is negative there is no more work and the
         // thread should go back to sleep
         int get_work() {
 	    return --atop_;
@@ -1383,7 +1383,7 @@ class CountLiberties {
             operation_ = CALL_UP;
         }
         // Next operation: Move the final bump which is not in the middle
-        // (even length columns
+        // (even length columns)
         //  .X       .X
         //  .X       .X
         //  X    to  .X
@@ -1393,7 +1393,7 @@ class CountLiberties {
             operation_ = CALL_ASYM_FINAL;
         }
         // Next operation: Move the final bump which is in the middle
-        // (odd length columns
+        // (odd length columns)
         //  .X       .X
         //  X    to  .X
         //  .X       .X
@@ -1418,7 +1418,7 @@ class CountLiberties {
         // There are ttop new work units to be finished
         // Only start as many threads as needed if there is not enough work
         // If any thread had an exception rethrow it in the main thread
-        // (if multiple threads die only the last exception is rembered)
+        // (if multiple threads die only the last exception is remembered)
         uint execute(CountLiberties* count_liberties, Stones::value_type ttop) {
             if (ttop == 0) fatal("No work to start (operation " + std::to_string(operation_) + ")");
             uint threads = ttop < nr_threads() ? ttop : nr_threads();
@@ -1468,7 +1468,7 @@ class CountLiberties {
         // (Keep selecting one unit of work from the queue until no more work)
         void _do_work(CountLiberties* countliberties, ThreadData& threads_data);
 
-        // Counter of work still te be done
+        // Counter of work still to be done
         std::atomic<Stones::value_type> atop_;
         // How many threads are left that still haven't returned to WAITING
         std::atomic_int threads_left_;
@@ -1498,7 +1498,7 @@ class CountLiberties {
         bool has_eptr_;
     };
 
-    // Args was introduces because the common argument set of some important
+    // Args was introduced because the common argument set of some important
     // functions was growing longer and longer. This collects them all
     // Should possibly just be made part of per thread data
     struct Args {
@@ -1520,7 +1520,7 @@ class CountLiberties {
         uint64_t old_min;
     };
 
-    // A position on the board .(0, 0) is the top left
+    // A position on the board . (0, 0) is the top left
     class Coordinate {
       public:
         Coordinate(int x, int y) : x_{x}, y_{y} {}
@@ -1587,7 +1587,7 @@ class CountLiberties {
     }
     auto nr_entries_max() const {
         size_type size = 0;
-        // We consider the injection entry seperately here
+        // We consider the injection entry separately here
         for (auto const& entries: classes_)
             if (entries.size() > size) size = entries.size();
         return size;
@@ -1770,7 +1770,7 @@ class CountLiberties {
     // offset_ is needed since entry->liberties is only LIBERTY_BITS wide so
     // that would overflow on bigger boards. But by that time even the worst
     // column has quite a few liberties so we can subtract that (and increase
-    // offset_ ny the same amount) and so keep the maximum under control
+    // offset_ by the same amount) and so keep the maximum under control
     int offset_;
     // At the end of a round the "new" values are copied to the "old" values
     // and the "new" values get reinitialized. So between rounds the interesting
@@ -1818,7 +1818,7 @@ class CountLiberties {
     // EntrySets, in which case only one thread will have updated it
     // (in the other cases it has been updated all the time in a possibly
     //  unsafe manner but we will ignore the unsafe value)
-    // Mutable since its just a logging variable that does not change the
+    // Mutable since it's just a logging variable that does not change the
     // logical object state and I don't want to declare rcompress() to not
     // be a const method
     mutable bool reversed_;
@@ -2089,10 +2089,10 @@ void CountLiberties::CompressedColumn::terminate_up(Mask down_mask, Topology val
                 return;
             }
             if (!(value2 & down_mask))
-                // BLACK_DOWN, end of an inbetween group
+                // BLACK_DOWN, end of an in-between group
                 --depth;
         } else if (value2 & down_mask)
-            // BLACK_UP, start of an inbetween group
+            // BLACK_UP, start of an in-between group
             ++depth;
     }
 }
@@ -2113,10 +2113,10 @@ void CountLiberties::CompressedColumn::terminate_down(Mask up_mask, Topology val
                 return;
             }
             if (!(value2 & up_mask))
-                // BLACK_UP, end of an inbetween group
+                // BLACK_UP, end of an in-between group
                 --depth;
         } else if (value2 & up_mask)
-            // BLACK_DOWN, start of an inbetween group
+            // BLACK_DOWN, start of an in-between group
             ++depth;
     }
 }
@@ -2643,25 +2643,25 @@ auto CountLiberties::signature() -> uint64_t {
 
 // Takes the filled Entryset "map" (result of bump movement), converts it
 // to an EntryVector and stores it in the proper class slot. "map" gets cleared.
-// The caller is responsible to make sure that the class slots is not currently
+// The caller is responsible to make sure that the class slots are not currently
 // in use (typically because it already has been processed into an EntrySet)
 // The caller also makes sure that the processing happens in equal input and
 // output sets of EntryVectors which essentially causes the input EntryVectors
-// to be released since the will get replaced by the new ones
+// to be released since they will get replaced by the new ones
 // It also does some pruning while doing all this.
 // pos_isolated should be set to true if there is no stone on pos and also
 // no stone next to pos. Since we are moving the bump this typically means
 // only the direction the bump came from should be checked since the other side
 // is outside the column
 // rpos_isolated is the same for the mirrored position
-// The *isolated prameters should only be non zero if no stone was placed
+// The *isolated parameters should only be non zero if no stone was placed
 // If the result was guaranteed not mirrored only pos_isolated should be set
-// If the result was guaranteed mirrorer only rpos_isolated should be set
+// If the result was guaranteed mirrored only rpos_isolated should be set
 // (the bump at the other side has already been handled in the previous round)
 // However if the result could have been mirrored or not we must handle both
 // bumps which fortunately must be at opposite sides (bits and rbits)
 // so in that case BOTH pos_isolated and rpos_isolated should be set
-// (it is always safe to set both to 0, but then their pruning won't done)
+// (it is always safe to set both to 0, but then their pruning won't be done)
 void CountLiberties::entry_transfer(ThreadData& thread_data,
                                     EntrySet* map, Stones stones, uint pos,
                                     Stones::value_type  pos_isolated,
@@ -2728,7 +2728,7 @@ void CountLiberties::entry_transfer(ThreadData& thread_data,
             // A continuation could convert each EMPTY to LIBERTY
             // So the sum is the best we can ever expect from this column
             // And any continuation is also a valid continuation from the full
-            // column. So if we can't beat we can prune
+            // column. So if we can't beat it we can prune
             auto libs = liberties + entry.nr_empty(topology_mask);
             // std::cout << "Entry " << column_string(entry, stones) << " raw liberties " << liberties << ", libs=" << libs << "\n";
             if (libs < full_liberties) continue;
@@ -2761,7 +2761,7 @@ void CountLiberties::entry_transfer(ThreadData& thread_data,
                 probe.set_empty(up_mask);	// Set EMPTY
                 auto found = map->find(probe);
                 if (found)
-                    // If we already have an entry with an entry with a EMPTY
+                    // If we already have an entry with an EMPTY
                     // instead of a LIBERTY then we'd better be already beating
                     // it because the existing one could still gain 1 liberty
                     // and still be no worse
@@ -2799,7 +2799,7 @@ void CountLiberties::entry_transfer(ThreadData& thread_data,
         //if (0)
         //    std::cout <<
         //        "I Entry: "     << column_string(entry,    stones) <<
-        //        ", Bacbone: " << column_string(topology, stones) <<
+        //        ", Backbone: " << column_string(topology, stones) <<
         //        " (raw liberties=" << topology.liberties() << ")\n";
         Entry* result;
 
@@ -2817,7 +2817,7 @@ void CountLiberties::entry_transfer(ThreadData& thread_data,
                 if (new_empty > old_empty)
                     *result = entry;
                 else if (new_empty == old_empty) {
-                    // This shouldn't really matter too much But we want:
+                    // This shouldn't really matter too much. But we want:
                     // - more canonical result not depending on hash order
                     // - very slight reduction of the probability of a reverse
                     // - possible better bit sharing with smaller boards
@@ -2917,7 +2917,7 @@ void CountLiberties::entry_transfer(ThreadData& thread_data,
             //if (0)
             //    std::cout <<
             //        "O Entry: "     << column_string(entry,    stones) <<
-            //        ", Bacbone: " << column_string(topology, stones) <<
+            //        ", Backbone: " << column_string(topology, stones) <<
             //        " (raw liberties=" << topology.liberties() << ")\n";
 
             if (liberties <= full_liberties) {
@@ -3149,7 +3149,7 @@ void CountLiberties::_process(bool inject, int direction, Args args,
 
     // Select current vertex
     auto const stone_mask	= CompressedColumn::Mask::_stone_mask(stone_shift);
-    // Masks to check if the curent stone connected up/down/up_down
+    // Masks to check if the current stone connected up/down/up_down
     auto const black_up		= stone_mask.black_up_mask();
     auto const black_down	= stone_mask.black_down_mask();
     auto const black_up_down	= stone_mask; // stone_mask & BLACK_UP_DOWN_MASK
@@ -3223,7 +3223,7 @@ void CountLiberties::_process(bool inject, int direction, Args args,
         // Set black
 
         // Avoid complete disconnect. Notice that we used to also test
-         // for libs + offset_ here so we would keep empty columns were no
+         // for libs + offset_ here so we would keep empty columns where no
         // stone was ever placed. These however get added back by inject()
         if (inject || from) {
             if (args.filter < 0) continue;
@@ -3291,13 +3291,13 @@ void CountLiberties::_process(bool inject, int direction, Args args,
                             // If we already pointed up make the new group do so
                             result.join_up(stone_mask, result.test_vertex(topology_mask));
                         } else {
-                            // Otherwise simple join to the stone above
+                            // Otherwise simply join to the stone above
                             left |= BLACK_UP;
                             result.add_direction(black_up);
                         }
                     }
                 } else {
-                    // There was not stone above, so EMPTY, LIBERTY or edge
+                    // There was no stone above, so EMPTY, LIBERTY or edge
                     // We made sure up_mask is 0 if pos is too small (edge)
                     auto up = entry.test_vertex(up_mask);
                     if (up) {
@@ -3411,7 +3411,7 @@ void CountLiberties::call_down(int pos, ThreadData& thread_data) {
         // Actually do the bump
         process_down(args, thread_data);
 
-        // If neighbour the given position is a guaranteed LIBERTY
+        // If a neighbour of the given position is a guaranteed LIBERTY
         // Consider only the up direction since the bump is not down yet
         // No mirroring so only pos_isolated is set
         auto pos_isolated = j.nostone_up(bits);
@@ -3849,7 +3849,7 @@ int CountLiberties::run_round(int x, int pos) {
             Stones rj = reverse_bits[j.index()];
             // Since from j we will consider also reversal, each with all
             // combinations of bits and rbits we will get the exact same result
-            // starting from rj. To avoid duplicattion drop rj
+            // starting from rj. To avoid duplication drop rj
             if (j > rj) continue;
             size_t size = nr_entries(j) + nr_entries(j | bits);
             // Again avoid duplication if bits == rbits
@@ -3953,7 +3953,7 @@ int CountLiberties::run_round(int x, int pos) {
         indices_[0] = limit;
         threads_.save_execute(this);
 
-        // Find the number of liberties of the fully connected colum (if any)
+        // Find the number of liberties of the fully connected column (if any)
         // current_full_liberties_ = 0;
         // In principle we should set current_full_liberties_ 0 in case
         // there is no full column. But the PRUNE_SIDES option will quite often
@@ -4084,7 +4084,7 @@ auto CountLiberties::get_memory() -> size_t {
     // If we're not on linux try to get the jemalloc idea of memory
     // Will be a reasonable but too low value.
     // E.g. 555M might be reported as 450M (why? diff seems more than code size)
-    // Also notice that this query is pretty slow. It noticably slows down the
+    // Also notice that this query is pretty slow. It noticeably slows down the
     // whole program!
     size_t len = sizeof(mem);
     mallctl("stats.mapped", &mem, &len, nullptr, 0);
@@ -4141,7 +4141,7 @@ void CountLiberties::new_round() {
 
     // An extra -1 could be needed here because we use -1 as UNSET in EntrySet
     // so we could get to such a value if the number of liberties gets to 255
-    // Possible if the colum is completely filled with a combination EMPTY and
+    // Possible if the column is completely filled with a combination EMPTY and
     // BLACK_UP_DOWN. If any BLACK_UP_DOWN there must be at least one BLACK_UP
     // and BLACK_DOWN, so that cannot happen. If pure EMPTY then the last set
     // must have been an EMPTY and there was actually no growth. So not
@@ -4165,7 +4165,7 @@ void CountLiberties::clear() {
     // using the new filter bits. To clear the filter call clear_filter()
 
     // We also do NOT clear the full_column_ vector since with the extra filter
-    // the full column can have less liberties than the real full column without
+    // the full column can have fewer liberties than the real full column without
     // filtering. This could then start pruning real solutions
 
     offset_   = -1;
@@ -4223,12 +4223,12 @@ void CountLiberties::raw_class_bits(char *ptr, Stones stones) const {
     auto& entries = class_entries(stones);
     // Quickly check if there is anything to do
     if (entries.empty()) return;
-    // Make a copy so we can sort without changin CountLiberties
+    // Make a copy so we can sort without changing CountLiberties
     auto entry_vector = entries;
     std::sort(entry_vector.begin(), entry_vector.end(),
               [](Entry const& lhs, Entry const& rhs) -> bool {
                   // We really only want to sort on the column bits,
-                  // but since they are at the most significat bits we can
+                  // but since they are at the most significant bits we can
                   // use sort on everything instead
                   // return less(lhs, rhs);
                   return _less(lhs, rhs);
@@ -4980,49 +4980,49 @@ CountLiberties::malloc_property(const char* property, UV new_value=0)
         case 0:
           len = sizeof(uint_value);
           rc = mallctl(property, &uint_value, &len, nullptr, 0);
-          if (rc) croak("mallcltl error %d", rc);
+          if (rc) croak("mallctl error %d", rc);
           PUSHu(uint_value);
           break;
         case 1:
           len = sizeof(uint32_value);
           rc = mallctl(property, &uint32_value, &len, nullptr, 0);
-          if (rc) croak("mallcltl error %d", rc);
+          if (rc) croak("mallctl error %d", rc);
           PUSHu(uint32_value);
           break;
         case 2:
           len = sizeof(uint64_value);
           rc = mallctl(property, &uint64_value, &len, nullptr, 0);
-          if (rc) croak("mallcltl error %d", rc);
+          if (rc) croak("mallctl error %d", rc);
           PUSHu(uint64_value);
           break;
         case 3:
           len = sizeof(bool_value);
           rc = mallctl(property, &bool_value, &len, nullptr, 0);
-          if (rc) croak("mallcltl error %d", rc);
+          if (rc) croak("mallctl error %d", rc);
           PUSHs(bool_value ? &PL_sv_yes : &PL_sv_no);
           break;
         case 4:
           len = sizeof(size_value);
           rc = mallctl(property, &size_value, &len, nullptr, 0);
-          if (rc) croak("mallcltl error %d", rc);
+          if (rc) croak("mallctl error %d", rc);
           PUSHu(size_value);
           break;
         case 5:
           len = sizeof(ssize_value);
           rc = mallctl(property, &ssize_value, &len, nullptr, 0);
-          if (rc) croak("mallcltl error %d", rc);
+          if (rc) croak("mallctl error %d", rc);
           PUSHi(ssize_value);
           break;
         case 6:
           len = sizeof(int_value);
           rc = mallctl(property, &int_value, &len, nullptr, 0);
-          if (rc) croak("mallcltl error %d", rc);
+          if (rc) croak("mallctl error %d", rc);
           PUSHi(int_value);
           break;
         case 7:
           len = sizeof(char_value);
           rc = mallctl(property, &char_value, &len, nullptr, 0);
-          if (rc) croak("mallcltl error %d", rc);
+          if (rc) croak("mallctl error %d", rc);
           pv = newSVpvn(char_value, 0);
           sv_2mortal(pv);
           PUSHs(pv);
