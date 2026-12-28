@@ -1602,8 +1602,10 @@ class CountLiberties {
 
     CountLiberties(int height, uint nr_threads = 1, bool save_thread = true);
     ~CountLiberties();
-    void clear();
+    void clear(bool keep_record = false);
     void clear_filter();
+    void strict(bool strict) { strict_ = strict; }
+    auto no_entries() const { return no_entries_; }
     auto reversed() const { return reversed_; }
     auto height() const { return height_; }
     auto target_width() const { return target_width_; }
@@ -1827,6 +1829,16 @@ class CountLiberties {
     // Most liberties any full_column_ has had up to this point.
     // Only updated if full_column_ is actually realized (wasn't pruned)
     uint64_t current_full_liberties_;
+    // Normally a column is also dropped if another column can do no worse than
+    // it. This keeps the maximum, but not necessarily a group that satisfies
+    // a given set of filters: the other column may only reach the maximum with
+    // a group that does not satisfy them. If strict_ is 1 a column is only
+    // dropped if another column does strictly better. That other column would
+    // reach more than the maximum from any column of a maximum group, so no
+    // such column is ever dropped. It is slower and uses more memory.
+    uint strict_ = 0;
+    // No column survived the last round
+    bool no_entries_ = false;
     uint64_t old_min_;
     // Current Liberty renormalization. The *real* number of liberties of an
     // entry is entry->liberties() + offset_
@@ -2799,7 +2811,8 @@ void CountLiberties::entry_transfer(ThreadData& thread_data,
             if (libs < full_liberties) continue;
             // Of course take care not to prune the full column itself,
             // that would be pruning against ourselves
-            if (libs == full_liberties && !equal(entry, full_column_))
+            if (libs == full_liberties && !strict_ &&
+                !equal(entry, full_column_))
                 continue;
         }
 
@@ -2816,7 +2829,7 @@ void CountLiberties::entry_transfer(ThreadData& thread_data,
                     // EMPTY and for the rest exactly the same then we can gain
                     // one more liberty in the continuation. If that still
                     // doesn't beat what we already have it won't be a win
-                    if (liberties < found->liberties()) {
+                    if (liberties + strict_ < found->liberties()) {
                         // std::cout << "up 1 " << column_string(entry, stones) << " raw libs=" << liberties << " pruned by " << column_string(*found, stones) << " raw libs=" << found->liberties() << std::endl;
                         continue;
                     }
@@ -2830,7 +2843,7 @@ void CountLiberties::entry_transfer(ThreadData& thread_data,
                     // instead of a LIBERTY then we'd better be already beating
                     // it because the existing one could still gain 1 liberty
                     // and still be no worse
-                    if (liberties <= found->liberties()) {
+                    if (liberties + strict_ <= found->liberties()) {
                         // std::cout << "up 2 " << column_string(entry, stones) << " raw libs=" << liberties << " pruned by " << column_string(*found, stones) << " raw libs=" << found->liberties() << std::endl;
                         continue;
                     }
@@ -2844,7 +2857,7 @@ void CountLiberties::entry_transfer(ThreadData& thread_data,
                 probe.set_liberty(down_mask);	// Set LIBERTY
                 auto found = map->find(probe);
                 if (found)
-                    if (liberties < found->liberties()) {
+                    if (liberties + strict_ < found->liberties()) {
                         // std::cout << "down 1 " << column_string(entry, stones) << " raw libs=" << liberties << " pruned by " << column_string(*found, stones) << " raw libs=" << found->liberties() << std::endl;
                         continue;
                     }
@@ -2854,7 +2867,7 @@ void CountLiberties::entry_transfer(ThreadData& thread_data,
                 probe.set_empty(down_mask);	// Set EMPTY
                 auto found = map->find(probe);
                 if (found)
-                    if (liberties <= found->liberties()) {
+                    if (liberties + strict_ <= found->liberties()) {
                         // std::cout << "down 2 " << column_string(entry, stones) << " raw libs=" << liberties << " pruned by " << column_string(*found, stones) << " raw libs=" << found->liberties() << std::endl;
                         continue;
                     }
@@ -2930,7 +2943,7 @@ void CountLiberties::entry_transfer(ThreadData& thread_data,
                 // Current entry can gain at most nr_empty more liberties
                 // So if that doesn't beat full we can as well give up,
                 // but DO avoid pruning full itself
-                if (liberties + nr_empty <= full_liberties &&
+                if (liberties + nr_empty + strict_ <= full_liberties &&
                     !equal(entry, full)) continue;
             }
 
@@ -2990,7 +3003,7 @@ void CountLiberties::entry_transfer(ThreadData& thread_data,
                 // So if that doesn't beat full we can as well give up,
                 // but DO avoid pruning full itself
                 uint64_t nr_empty = entry.nr_empty(topology_mask, full);
-                if (liberties + nr_empty <= full_liberties &&
+                if (liberties + nr_empty + strict_ <= full_liberties &&
                     !equal(entry, full)) continue;
             }
 
@@ -3001,7 +3014,7 @@ void CountLiberties::entry_transfer(ThreadData& thread_data,
                 uint64_t max_liberties = found->liberties();
                 uint64_t nr_empty = entry.nr_empty(topology_mask, *found);
                 // std::cout << "nr_empty=" << nr_empty << "\n";
-                if (liberties + nr_empty <= max_liberties) continue;
+                if (liberties + nr_empty + strict_ <= max_liberties) continue;
             }
 
             if (liberties < new_min) new_min = liberties;
@@ -4187,8 +4200,14 @@ void CountLiberties::new_round() {
     // if (new_max_ == 0)
     //    fatal("No maximum");
 
-    if (new_min_ == MAX_LIBERTIES)
-        fatal("minimum is still maxed out. Probably means no entries");
+    // Without entries there is nothing to renormalize and no solution. The
+    // caller must check no_entries() since no further rounds are possible
+    no_entries_ = new_min_ == MAX_LIBERTIES;
+    if (no_entries_) {
+        old_max_ = new_max_ = 0;
+        old_raw_max_ = new_raw_max_ = 0;
+        return;
+    }
     if (new_min_ <= 0)
         fatal("Some entry has 0 liberty offset. However, all entries should have an offset of at least 1");
     old_min_ = new_min_-1;
@@ -4212,11 +4231,14 @@ void CountLiberties::new_round() {
     new_raw_max_ = 0;
 }
 
-void CountLiberties::clear() {
+// With keep_record the points to record stay selected, so the same run can be
+// done again
+void CountLiberties::clear(bool keep_record) {
+    no_entries_ = false;
     max_size_ = 0;
     for (auto& entry: classes_)
         entry.clear();
-    record_.clear();
+    if (!keep_record) record_.clear();
 
     // Notice we do NOT clear the filter since we probably want to run again
     // using the new filter bits. To clear the filter call clear_filter()
@@ -4547,7 +4569,10 @@ void
 CountLiberties::DESTROY()
 
 void
-CountLiberties::clear()
+CountLiberties::clear(bool keep_record = false)
+
+void
+CountLiberties::strict(bool strict)
 
 void
 CountLiberties::clear_filter()
@@ -4907,6 +4932,9 @@ CountLiberties::maximum()
 
 bool
 CountLiberties::no_solution()
+
+bool
+CountLiberties::no_entries()
 
 bool
 CountLiberties::reversed()

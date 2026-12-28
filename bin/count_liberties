@@ -463,8 +463,11 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
             }
         }
 
+        # Set while a run that lost the maximum is being repeated
+        my $strict;
         while ($solution || $sweep == 0 || $paranoid_signature) {
-            if ($solution) {
+            # A repeated run records the same points as the run it repeats
+            if ($solution && !$strict) {
                 if ($cost_type) {
                     $counter->record_by_cost();
                 } else {
@@ -484,6 +487,10 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
             my $start      = time;
             my $user_start = times;
             my $x = 0;
+            my $lost;
+            # Runs after the first one only look for points of a solution. If
+            # one of them loses the maximum it can be repeated
+            my $may_repeat = $solution && $sweep && !$strict;
             my (@nr_entries, @times);
             # Do a board sweep
             if ($fh_html) {
@@ -517,6 +524,7 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                         $run_time = times() - $run_time;
                         push @times, $run_time < 0 ? 0 : $run_time;
                     }
+                    last if $counter->no_entries;
                     push @nr_entries, $counter->nr_entries if $solution || $show_stats;
                     # print "[$x, $y] ", Dumper($counter->signature, { $counter->key_values});
                     print "[$x, $y] ", Dumper({ $counter->key_values}) if $dump;
@@ -543,6 +551,17 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                                $nr_entries/$nr_classes, $nr_entries_max);
                     }
                 }
+
+                if ($may_repeat &&
+                    ($counter->no_entries ||
+                     $x == $target_width &&
+                     ($counter->no_solution ||
+                      $counter->maximum < $max[$x-1]))) {
+                    $lost = 1;
+                    last;
+                }
+                die "No columns left at width $x (sweep=$sweep, [$x, $height])" if
+                    $counter->no_entries;
 
                 if ($sweep == 0) {
                     my $max = $counter->maximum;
@@ -742,7 +761,17 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
             }
             printf("Height %2d: max_size=%5d\n",
                    $height, $counter->max_size) if $show_max_size;
+            if ($lost) {
+                # Columns are normally also dropped for columns that are only
+                # equally good, and with the required points these may not
+                # reach the maximum. Do the run again without doing that
+                print "  Lost the maximum, repeating this run with strict column dropping\n" if !$quiet;
+                $counter->clear(1);
+                $counter->strict($strict = 1);
+                next;
+            }
             $counter->clear;
+            $counter->strict($strict = 0);
             ++$sweep;
             $history_bits || last;
         }
@@ -766,6 +795,9 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
         # my ($column) = $counter->keys;
         my $reversed = 0;
         my @shape;
+        # All points are known now, so there is only one column to keep at each
+        # step. It may only be equally good as the full column it is compared to
+        $counter->strict(1);
         for my $y (0..$height+1) {
             $shape[$y][0] = EDGE;
         }
@@ -815,6 +847,7 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
         printf("Height %2d: max_size=%5d\n",
                $height, $counter->max_size) if $show_max_size;
         $counter->clear;
+        $counter->strict(0);
 
         my $solution_period      = time  - $solution_start;
         my $solution_user_period = times - $solution_user_start;
@@ -892,7 +925,7 @@ Add this option to load libraries from the current compilation directory instead
 
 After working out the maximum number of liberties for a given board height also prints sample groups that reach this number of liberties for all board widths not greater than the height.
 
-This is done by following back a trail of breadcrumbs from the final column to the initial one. However during the forward calculation the old states repeatedly get dropped to save memory. So instead the forward run is repeated again and again using more and more constraints from previous runs to zoom in on an actual solution. Once a solution for a given width is found it is cut on each column and checked if that happens to give a valid solution for a smaller board width. If so that is also printed as an "extra" solution. The program then doesn't have to bother to work out a solution for that board width since we already got one for free. The whole process is repeated until for all widths not larger than the height an example has been generated.
+This is done by following back a trail of breadcrumbs from the final column to the initial one. However during the forward calculation the old states repeatedly get dropped to save memory. So instead the forward run is repeated again and again using more and more constraints from previous runs to zoom in on an actual solution. If such a run does not reach the known maximum it is done once more while keeping columns that are only equally good as others, which is slower but can not lose the maximum. Once a solution for a given width is found it is cut on each column and checked if that happens to give a valid solution for a smaller board width. If so that is also printed as an "extra" solution. The program then doesn't have to bother to work out a solution for that board width since we already got one for free. The whole process is repeated until for all widths not larger than the height an example has been generated.
 
 Which solution will be found is not deterministic if there is more than one thread.
 
