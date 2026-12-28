@@ -74,13 +74,13 @@ Looks something like this:
     Height =  7, 7x7 will be in [29, 33], 4 threads
      width  1:   2 (   0.0 s,        19 columns, 08F54132D63BF9E9 sig,    61896 KiB)
      width  2:   7 (   0.0 s,        40 columns, 78A7D38C13098F50 sig,    61896 KiB)
-     width  3:  14 (   0.0 s,        73 columns, 910993FBC5419212 sig,    61896 KiB)
-     width  4:  16 (   0.0 s,        76 columns, 240C14546B2331CB sig,    61896 KiB)
+     width  3:  14 (   0.0 s,        77 columns, 840DE653260F933C sig,    61896 KiB)
+     width  4:  16 (   0.0 s,        34 columns, CA51C63F4A214B2A sig,    61896 KiB)
      width  5:  20 (   0.0 s,        88 columns, 51B0941288AB0A2D sig,    61896 KiB)
-     width  6:  26 (   0.0 s,        96 columns, 861C09B2AD04E73A sig,    61896 KiB)
+     width  6:  26 (   0.0 s,        97 columns, FBD5DBB65347AB3B sig,    61896 KiB)
      width  7:  29 (   0.0 s,        72 columns, 9224B0DCB00FD42D sig,    61896 KiB)
      width  8:  33 (   0.0 s,        93 columns, 677D79B13A168222 sig,    61896 KiB)
-     width  9:  39 (   0.0 s,        95 columns, 58EF84EFDC2F8616 sig,    61896 KiB)
+     width  9:  39 (   0.0 s,        96 columns, CEA956F382724A17 sig,    61896 KiB)
      width 10:  42 (   0.0 s,        72 columns, 9224B0DCB00FD42D sig,    61896 KiB)
       General rule for width >= 4: 16 [+4 +6 +3] (4 * 1.2s user, 1.5s real)
 
@@ -152,25 +152,25 @@ For the first repeat run the program decides to work out a solution for the 7 x 
 
      width  1:   2 (   0.0 s,        19 columns, 08F54132D63BF9E9 sig,    61896 KiB)
      width  2:   7 (   0.0 s,        10 columns, 76B9BCD7D6991697 sig,    61896 KiB)
-     width  3:  13 (   0.0 s,         9 columns, 90EFE2F2BBA46AF6 sig,    61896 KiB)
+     width  3:  13 (   0.0 s,        16 columns, 67D383D6B11DD20D sig,    61896 KiB)
      width  4:  16 (   0.0 s,        24 columns, DD5B96BC7A36D611 sig,    61896 KiB)
-     width  5:  20 (   0.0 s,        21 columns, ECBDAFE6E8A02572 sig,    61896 KiB)
-     width  6:  24 (   0.0 s,        20 columns, 118BED7753629E27 sig,    61896 KiB)
-     width  7:  29 (   0.0 s,         6 columns, 6B28D71943FAE766 sig,    61896 KiB)
+     width  5:  20 (   0.0 s,        26 columns, 34C61B90C508875C sig,    61896 KiB)
+     width  6:  25 (   0.0 s,        25 columns, 5A0A083C53B72ECD sig,    61896 KiB)
+     width  7:  29 (   0.0 s,         6 columns, DC2D84C1095DBBBC sig,    61896 KiB)
        7x 7: 29 (4 * 0.0s user, 0.0s real), still need 12 bits
 
-The lines basically mean the same thing as during the initial run. You can however see that due to the constraint of the already known bits the possible number of columns at each board width may be lower. The highest number of liberties found for intermediate board widths can be wrong now. For example the 6 x 7 board can have at most `24` liberties instead of the correct answer of `26`. This is because the program is applying the constraints for the solution on a 7 x 7 board and none of the optimal solutions for a 6 x 7 board are compatible with that. Compatible layouts can do no better than `24` liberties on a 6 x 7 board.
+The lines basically mean the same thing as during the initial run. You can however see that due to the constraint of the already known bits the possible number of columns at each board width may be lower. The highest number of liberties found for intermediate board widths can be wrong now. For example the 6 x 7 board can have at most `25` liberties instead of the correct answer of `26`. This is because the program is applying the constraints for the solution on a 7 x 7 board and none of the optimal solutions for a 6 x 7 board are compatible with that. Compatible layouts can do no better than `25` liberties on a 6 x 7 board.
 
 After this there are still 12 unknown bits, meaning there are 12 intersections where the program still doesn't know whether it should put a stone or not. Since this version of the code will gain at least 16 bits per run this means the next run will be the last one. The output is:
 
        7x 7: 29 (4 * 0.0s user, 0.0s real), still need 12 bits
      width  1:   2 (   0.0 s,         4 columns, 506F284BFE0E5A1C sig,    61896 KiB)
      width  2:   7 (   0.0 s,         2 columns, 5F6A778404824A0E sig,    61896 KiB)
-     width  3:  12 (   0.0 s,         2 columns, 89AAEE9DB212A1CB sig,    61896 KiB)
+     width  3:  12 (   0.0 s,         4 columns, 4E8976212C6EA569 sig,    61896 KiB)
      width  4:  16 (   0.0 s,         4 columns, 89290FD0030A5864 sig,    61896 KiB)
-     width  5:  20 (   0.0 s,         6 columns, E6C67DE53E29CB81 sig,    61896 KiB)
-     width  6:  24 (   0.0 s,         5 columns, FBE896754284809A sig,    61896 KiB)
-     width  7:  29 (   0.0 s,         1 columns, 7A5FCB6CEF879B9C sig,    61896 KiB)
+     width  5:  20 (   0.0 s,         4 columns, B8CD758EF8A50DED sig,    61896 KiB)
+     width  6:  25 (   0.0 s,         5 columns, 3EE7D3A954C8B4C7 sig,    61896 KiB)
+     width  7:  29 (   0.0 s,         1 columns, 1CA55BF842946E6E sig,    61896 KiB)
        7x 7: 29 (4 * 0.0s user, 0.0s real)
 
 At this point the program knows an optimal layout for the 7 x 7 board. It will however check to see whether, if it cuts this solution at columns 1, 2, 3 etc, that also happens to give one of the optimal solutions for that board width. It didn't really optimize for this, but quite often the program gets lucky. That is the case here and it got the 2 x 7, 4 x 7 and 5 x 7 boards for free. These are printed first:
@@ -192,7 +192,7 @@ At this point the program knows an optimal layout for the 7 x 7 board. It will h
     *.OOO*
     *.O..*
     *.O..*
-    *.O.O*
+    *.O..*
     *.OOO*
     *.O..*
     ******
@@ -202,9 +202,9 @@ At this point the program knows an optimal layout for the 7 x 7 board. It will h
     *.O...*
     *.OOOO*
     *.O...*
-    *.O...*
-    *.O.OO*
-    *.OOO.*
+    *.O..O*
+    *.O..O*
+    *.OOOO*
     *.O...*
     *******
 
@@ -217,10 +217,10 @@ Only then does it print the actual 7 x 7 solution and how long this solution too
     *.O.....*
     *.OOOOOO*
     *.O....O*
+    *.O..O..*
+    *.O..O..*
+    *.OOOOOO*
     *.O.....*
-    *.O.OOO.*
-    *.OOO.O.*
-    *.O...O.*
     *********
 
 Notice that the extra solutions are indeed derived from this layout by slicing off columns from the board.
@@ -230,10 +230,10 @@ The widest board narrower than a square it hasn't worked out yet is 6 x 7, so th
     Going for 6x7, already know 20 bits, still need 22 bits
      width  1:   2 (   0.0 s,        19 columns, 08F54132D63BF9E9 sig,    61896 KiB)
      width  2:   7 (   0.0 s,        10 columns, 76B9BCD7D6991697 sig,    61896 KiB)
-     width  3:  14 (   0.0 s,         9 columns, EA9DF7C5E8DE96D8 sig,    61896 KiB)
+     width  3:  14 (   0.0 s,        14 columns, F2FDCCA2132E6BB1 sig,    61896 KiB)
      width  4:  16 (   0.0 s,        22 columns, 160613C9D56AE5FB sig,    61896 KiB)
      width  5:  20 (   0.0 s,        17 columns, FF4608EE1C621AA1 sig,    61896 KiB)
-     width  6:  26 (   0.0 s,         1 columns, 65E15D69D86F4850 sig,    61896 KiB)
+     width  6:  26 (   0.0 s,         1 columns, 669B547BBC0D2DAF sig,    61896 KiB)
        6x 7: 26 (4 * 0.0s user, 0.0s real), still need 6 bits
      width  1:   2 (   0.0 s,         4 columns, 506F284BFE0E5A1C sig,    61896 KiB)
      width  2:   7 (   0.0 s,         2 columns, 5F6A778404824A0E sig,    61896 KiB)

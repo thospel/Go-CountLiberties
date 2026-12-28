@@ -107,93 +107,153 @@ bool const DEBUG_THREAD   = false;
 bool const INITIAL_INSERT = false;
 bool const COST           = true;
 
-// Immediately drop a column if we notice that we closed a loop
-// The program will soon discover this for itself, but it gains some speed
-// It's easy to prove that this optimization is proper for a loop with a hole
-// and for a tight 2x2 cluster if it is connected to somewhere else. The lonely
-// 2x2 block is less obvious. For some non rectangular boards it actually is
-// optimal. For rectangular boards it would need at least a 4x4 board to not
-// be obviously non-optimal, and on 4x4 we know the solution is 9 liberties, not
-// 8, so even embedded in even larger boards this remains true.
-// Therefore this pruning is proper. It may suppress some optimal
-// solutions but at least one optimal solution is guaranteed to survive
-bool const PRUNE_LOOPS  = true;
-
 /*
- Suppose you have 2 consecutive stones on a top (or bottom) row
- If it is a line not connected to anything else this can only happen if
- height < 3, otherwise it is better to shift the row one down. So from here on
- only consider boards with height >= 3 where the row is connected to another row
- Consider the left-most directly connected stone on the second row and the most
- the top row extends to the right. If this is to the right of this left-most
- connection to the second row the cases are:
+ PRUNE_SIDES restricts where stones may be put on the top and bottom row:
 
-  1.  There is also a connection to the second row at the extreme right:
-      -----                                        -----
-      XXXXX  can without any loss (and often gain) XLLLX
-      X???X  be changed to                         XXXXX
+   A. No two stones next to each other on the top or bottom row
+   B. No stone directly to the right of a liberty on the top or bottom row that
+      already touches a stone at its left, above or below
 
-  2.  There is no connection to the second row at the extreme right
+ Both rules are only applied if height >= 3. The program must still find the
+ maximum number of liberties, so there has to be an optimal group (one with the
+ maximum number of liberties) that follows both rules and that also survives the
+ dropping of columns.
 
-      2a. The top row extends to the edge of the board
-           -----+                                        -----+
-           XXXXX|  can without any loss (and often gain) XLLLL|
-           X????|  be changed to                         XXXXX|
+ Of all optimal groups take those with the fewest stones, and of those one with
+ the fewest stones on the top and bottom row together. Call it G. A group of one
+ stone follows both rules, so let G have at least 2 stones. The text is about
+ the top row, the bottom row is the mirror image. Stones only move one row
+ inwards, which is never the other edge row since height >= 3. In the drawings
+ X is a stone, L is a liberty, . is an empty point, ? is anything and the lines
+ are the board edge.
 
-      2b. the top row does not reach to the end so it ends on a liberty
-          the end of the top row is not connected down, so also a liberty
-          (board height >= 3). So it is of the form:
-           ------
-           XXXXXL
-           X???L?
-          Consider 3 cases for the bottom right of the figure
-          2b1. A stone at the bottom right
-               ------                                   ------
-               XXXXXL Can never be optimal compared to  XXXXLL
-               X???LX                                   X???LX
+ A liberty is private to a stone if no other stone touches it.
 
-          2b2. Empty at the bottom right
-               ------                                   ------
-               XXXXXL Can without loss (and often gain) XLLLL?
-               X???LE be changed to                     XXXXXL
+ 1. A stone without which the group stays connected has at least 2 private
+    liberties. Removing it turns its point into a liberty and loses only its
+    private liberties. So with 0 the total goes up and with 1 it stays the same
+    with one stone less. Both contradict the choice of G.
 
-          2b3. Liberty at the bottom right. This liberty must come from contact
-               with a stone (so we can extend that stone)
-               ------                                   ------
-               XXXXXL Can without loss be changed to    XXXXLL
-               X???LL (then maybe repeat reasoning)     X???LX
+ 2. Rule A. Suppose the top row has a run of at least 2 adjacent stones, as long
+    as possible.
 
- So any extension to the right of the top row can be removed
- By symmetry any extension to the left can be removed too. So the only way
- the top (or bottom) row may need to be reached is as a column of width 1:
-           ---
-            X
-            X
- So the first thing PRUNE_SIDES does is:
-   A. if a stone on the top or bottom row, don't put a stone to the right
+    2a. No stone of the run has a stone below it. Then the run is the whole
+        group. Moving it one row down keeps all liberties and gains more in the
+        row below that.
 
- Next consider a top row vertex that is already known to be a liberty with a
- stone to the right:
-           ---
-           LX?
-            ?
- Due to the reasoning above we will never put a stone on the top right ?
- And if height >= 3 we MUST put a stone at the bottom ? or the top stone will
- be disconnected, so we have:
-           ---
-           LXL
-            X?
- We can without loss (and possibly gain) replace that with:
-           ---
-           LLL
-            XX
- So the second thing PRUNE_SIDES does is:
-   B. if a liberty on the top or bottom row, don't put a stone to the right
+    2b. Some stone of the run has a stone below it but the stone at one end
+        (say the right) has not. That last stone only touches its left
+        neighbour, so it has 2 private liberties (step 1): the points at its
+        right and below it:
 
- Both rules only apply if height >= 3. Since we will only apply them in _process
- when direction > 0 or direction < 0 we can ignore height == 1 (only called with
- direction == 0) and height == 2 is only called with direction >= 0 so we only
- have to check height != 2 in the direction > 0 case
+          -----
+          XXXXL
+          XLLL?
+
+        The point at the bottom right is empty, since a stone there would touch
+        the liberty below the last stone. Now there are 2 cases:
+
+        - The bottom right point is a liberty. Move the last stone of the run
+          there. The group stays connected, the number of liberties and stones
+          stays the same and the top row has one stone less:
+
+            -----          -----
+            XXXXL  becomes XXXLL
+            XLLLL          XLLLX
+
+        - The bottom right point is not a liberty. Move all stones of the run
+          to the right of the last stone with a stone below it one row down.
+          They stay connected to the group, their old points become liberties,
+          the liberty at the right of the run is lost but the bottom right
+          point becomes a liberty:
+
+            -----          -----
+            XXXXL  becomes XLLL.
+            XLLL.          XXXXL
+
+        Either way G had not the fewest stones on the top and bottom row. So
+        the run has a stone below both of its ends.
+
+    2c. Both ends of the run have a stone below them.
+
+        - If the stone next to the left end also has a stone below it we have a
+          2x2 block. The left stone of the run can be removed without losing
+          connection and has at most 1 private liberty (at its left). This
+          contradicts step 1.
+
+        - Otherwise move all stones between the left end and the next stone of
+          the run that has a stone below it one row down. They connect these 2
+          columns in the second row, their old points become liberties and no
+          other liberty is lost. So G had not the fewest stones on the top row:
+
+            -----          -----
+            XXXXX  becomes XLLLX
+            XLLLX          XXXXX
+
+    So G follows rule A.
+
+ 3. Rule B. Suppose a top row stone has at its left a liberty that touches
+    another stone. By rule A there is no stone at its right, so it only touches
+    the stone below it. It can be removed without losing connection and has at
+    most 1 private liberty (at its right). This contradicts step 1.
+    So G follows rule B.
+
+ 4. Dropping columns. A column is one state of the front, the last known point of
+    every row. A column X is dropped for a column F if
+    liberties(X) + (empty points of X that are not empty in F) <= liberties(F),
+    where F either has the same stones with the same or better connections, or F
+    is an earlier fully connected column with a stone in every row (a full
+    column). Here an empty point is one that no stone touches (yet).
+    The program also never puts a stone if the points at its left, above and
+    below are all liberties or off the board, but without such a stone a group
+    has one liberty more, so no optimal group has one.
+    Dropping on equality can remove all groups of the kind of G, so it remains
+    to show that some optimal group that follows A and B survives.
+
+    Let G be any optimal group that follows A and B. While its first two board
+    columns have no stones shift it one to the left, which changes nothing
+    else. Suppose the front X of G is dropped for F. Let H be the stones that
+    lead to F followed by the stones that G has after the front of F. H is
+    connected since in G a later stone is connected to earlier stones through a
+    stone of the front, which F has too (and if G has no stones up to there, its
+    stones touch the full column). H has at least as many liberties as G because
+    of the condition for dropping, so it is optimal. The program built the
+    part of H up to F, so that part follows the rules, and so does the part
+    taken from G. Only where the two meet can a stone s on the top (or bottom)
+    row break a rule: it is after F and at its left is a stone of F (rule A) or
+    a liberty that in H touches another stone (rule B). Since G follows rule A
+    there is no stone at the right of s, so in G s only touches the stone below
+    it. So remove s from H:
+
+    - H stays connected, since in G nothing hangs on s.
+    - The point of s becomes a liberty, since it touches the stone below it or
+      a stone of F at its left. At most the liberty at its right is
+      lost, since at its left is a stone or a liberty touched by another stone.
+
+          L s .     without s     L L .
+          ? X ?                   ? X ?
+
+    So H without s is still optimal, goes through F and follows both rules.
+
+    This replacing of groups ends. If F has the same stones as X there are only
+    finitely many better columns at the same point, and no 2 columns are dropped
+    for each other. If F is a full column with v liberties, the new group keeps
+    a full column as long as every next point is a stone, and a full column of
+    an optimal group is never dropped (only a full column with more liberties
+    could replace it). The first point without a stone is a
+    liberty, so from then on the group has more than v liberties (and that
+    number never gets lower). So a next full column for which it is dropped has
+    more than v liberties, and this can only happen finitely often.
+
+    So an optimal group that follows both rules survives.
+
+ Rule B is tested by the program as "no stone to the right of a liberty", and a
+ point only is a liberty if it touches a stone.
+
+ Since we will only apply the rules in _process when direction > 0 or
+ direction < 0 we can ignore height == 1 (only called with direction == 0) and
+ height == 2 is only called with direction >= 0 so we only have to check
+ height != 2 in the direction > 0 case
 */
 bool const PRUNE_SIDES  = true;
 
@@ -1847,21 +1907,21 @@ class CountLiberties {
     // Height  2: max_size=     7
     // Height  3: max_size=     5
     // Height  4: max_size=     7
-    // Height  5: max_size=     8
-    // Height  6: max_size=    11
+    // Height  5: max_size=     7
+    // Height  6: max_size=    12
     // Height  7: max_size=    14
-    // Height  8: max_size=    27
-    // Height  9: max_size=    29
-    // Height 10: max_size=    72
-    // Height 11: max_size=    82
-    // Height 12: max_size=   234
-    // Height 13: max_size=   250
+    // Height  8: max_size=    29
+    // Height  9: max_size=    30
+    // Height 10: max_size=    79
+    // Height 11: max_size=    85
+    // Height 12: max_size=   241
+    // Height 13: max_size=   254
     // Height 14: max_size=   762
     // Height 15: max_size=   767
     // Height 16: max_size=  2435
-    // Height 17: max_size=  2464
-    // Height 18: max_size=  7811
-    // Height 19: max_size=  8156
+    // Height 17: max_size=  2475
+    // Height 18: max_size=  7933
+    // Height 19: max_size=  8180
     // Height 20: max_size= 27109
     // Height 21: max_size= 27977
     // Height 22: max_size= 93268
@@ -3273,10 +3333,6 @@ void CountLiberties::_process(bool inject, int direction, Args args,
                         if (left & BLACK_UP) {
                             // They were already connected, so we just created
                             // a loop. No new connection bits need to be set.
-                            // We can prune the loop because it is never
-                            // optimal, though the program would soon discover
-                            // this for itself
-                            if (PRUNE_LOOPS) continue;
                         } else {
                             // This stone wasn't connected upward yet
                             // But now it will be and it inherits the down flag
@@ -3326,10 +3382,6 @@ void CountLiberties::_process(bool inject, int direction, Args args,
                         if (left & BLACK_DOWN) {
                             // They were already connected, so we just created
                             // a loop. No new connection bits need to be set.
-                            // We can prune the loop because it is never
-                            // optimal, though the program would soon discover
-                            // this for itself
-                            if (PRUNE_LOOPS) continue;
                         } else {
                             result.add_direction(black_up_down);
                             if (left & BLACK_UP)
