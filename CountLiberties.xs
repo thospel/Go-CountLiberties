@@ -1683,6 +1683,11 @@ class CountLiberties {
     void topology_load_factor(float factor) {
         topology_load_multiplier_ = 1. / factor;
     }
+    // Number of bits raw_class_bits() uses for one entry:
+    // the column followed by the liberties relative to the maximum
+    int raw_entry_bits() const {
+        return height() * BITS_PER_VERTEX + LIBERTY_BITS;
+    }
     void raw_class_bits(char *ptr, Stones stones) const COLD;
 
   private:
@@ -4218,6 +4223,9 @@ void CountLiberties::clear_filter() {
     filter_need_ = height() * target_width();
 }
 
+// Write everything that determines how the entries of a class will develop in
+// the following columns: the column bits and how many liberties each entry is
+// below the maximum. This is the same information signature() is based on.
 // Caller is responsible for allocating a large enough character array
 void CountLiberties::raw_class_bits(char *ptr, Stones stones) const {
     auto& entries = class_entries(stones);
@@ -4233,15 +4241,20 @@ void CountLiberties::raw_class_bits(char *ptr, Stones stones) const {
                   // return less(lhs, rhs);
                   return _less(lhs, rhs);
               });
-    int h = height() * BITS_PER_VERTEX - CHAR_BIT;
+    int h = raw_entry_bits() - CHAR_BIT;
     char byte = 0;
     int bits_used = 0;
     for (auto& entry: entry_vector) {
-        uint64_t value = entry.column();
+        // Wraps around for an entry with more liberties than the maximum over
+        // the single chain columns. The result is still unique
+        Liberties diff = old_max_ - entry.liberties();
+        uint64_t value =
+            entry.column() |
+            static_cast<uint64_t>(diff) << height() * BITS_PER_VERTEX;
         byte |= value << bits_used;
-        // bits = bits_in_column - (CHAR_BIT - bits_used)
+        // bits = bits_in_entry - (CHAR_BIT - bits_used)
         int bits = h + bits_used;
-        // new_bits_unused = bits_unused - bits_in_column = -bits
+        // new_bits_unused = bits_unused - bits_in_entry = -bits
         if (bits < 0) {
             // new_bits_unused > 0 so we didn't fill the byte
             bits_used = bits + CHAR_BIT;
@@ -4530,7 +4543,7 @@ CountLiberties::raw_class_bits(UV i)
     if (i >= THIS->nr_classes()) croak("class index too large");
     auto index = static_cast<CountLiberties::Stones::value_type>(i);
     CountLiberties::Stones stones{index};
-    STRLEN nr_bytes = (THIS->nr_entries(stones) * THIS->height() * CountLiberties::BITS_PER_VERTEX + (CHAR_BIT - 1)) / CHAR_BIT;
+    STRLEN nr_bytes = (THIS->nr_entries(stones) * THIS->raw_entry_bits() + (CHAR_BIT - 1)) / CHAR_BIT;
     if (nr_bytes == 0)
         RETVAL = newSVpvn("", 0);
     else {
