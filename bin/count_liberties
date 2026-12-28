@@ -227,7 +227,7 @@ if ($help) {
     require Config;
     $ENV{PATH} .= ":" unless $ENV{PATH} eq "";
     $ENV{PATH} = "$ENV{PATH}$Config::Config{'installscript'}";
-    exit system("perldoc", "-F", "$Bin/$Script") ? 1 : 0;
+    exit(system("perldoc", "-F", "$Bin/$Script") ? 1 : 0);
     # make parser happy
     %Config::Config = ();
 }
