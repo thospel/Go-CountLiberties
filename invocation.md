@@ -94,7 +94,7 @@ If no arguments are given it runs for all board heights from 1 to the maximum su
 
 - --paranoid &lt;file>
 
-    If this option is given (while [--generalize](#generalize) is true) the column set is written to the given file as soon as a hash signature repeats. The program then still keeps widening the board until the same signature is seen again. Then the file is read and compared to the column set. If they are different (which means we had a hash collision) the program dies with an error message. Otherwise it writes that the general rule has been verified.
+    If this option is given (while [--generalize](#generalize) is true) the column set (each column together with how many liberties it is below the maximum) is written to the given file as soon as a hash signature repeats. The program then still keeps widening the board until the same signature is seen again. Then the file is read and compared to the column set. If they are different (which means we had a hash collision) the program dies with an error message. Otherwise it writes that the general rule has been verified.
 
     If the given filename ends in `.gz` the program will use module [PerlIO::gzip](https://metacpan.org/pod/PerlIO::gzip) to compress/decompress the file. This saves roughly half of the disk space for large boards.
 

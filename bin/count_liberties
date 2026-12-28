@@ -629,9 +629,8 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                             die "Unexpected end of file '$paranoid_file'";
                         $nr = unpack("V", $nr);
                         $nr == $nr_entries || die "Unexpected set failure";
-                        my $nr_bits = $nr_entries * $counter->height() * 2;
-                        my $nr_bytes = int(($nr_bits+7)/8);
                         my $bytes = $counter->raw_class_bits($class);
+                        my $nr_bytes = length $bytes;
                         my $b;
                         if ($nr_bytes) {
                             local $/ = \$nr_bytes;
@@ -948,7 +947,7 @@ By default the column sets are only compared using their hash signature. In prin
 
 =item X<paranoid>--paranoid <file>
 
-If this option is given (while L<--generalize|/generalize> is true) the column set is written to the given file as soon as a hash signature repeats. The program then still keeps widening the board until the same signature is seen again. Then the file is read and compared to the column set. If they are different (which means we had a hash collision) the program dies with an error message. Otherwise it writes that the general rule has been verified.
+If this option is given (while L<--generalize|/generalize> is true) the column set (each column together with how many liberties it is below the maximum) is written to the given file as soon as a hash signature repeats. The program then still keeps widening the board until the same signature is seen again. Then the file is read and compared to the column set. If they are different (which means we had a hash collision) the program dies with an error message. Otherwise it writes that the general rule has been verified.
 
 If the given filename ends in C<.gz> the program will use module L<PerlIO::gzip|PerlIO::gzip> to compress/decompress the file. This saves roughly half of the disk space for large boards.
 
