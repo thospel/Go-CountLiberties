@@ -588,7 +588,7 @@ sub liberties {
 }
 ```
 
-This code exactly duplicates the results table. In fact it's used in the *count_liberties* program to calculate the lower bound and the program will output a warning message if the actual generated value differs from this lower bound.
+This code exactly duplicates the results table. In fact it's used in the *count_liberties* program to calculate the lower bound. The lower bound is reached by an actual group, so if the program finds a smaller maximum it stops with a program error. If it finds a larger maximum the program prints a warning that the hypothesis fails and continues.
 
 [perl]: https://www.perl.org/
 [debian]: https://www.debian.org/
