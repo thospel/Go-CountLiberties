@@ -2631,10 +2631,11 @@ auto CountLiberties::signature() -> uint64_t {
             }
         }
 
-        threads_.execute(this, ttop);
-
-        for (auto const& thread_data: threads_)
-            signature += thread_data.result;
+        // With less work units than threads only some threads get started.
+        // The others did not set their result, so don't look at it
+        uint threads = threads_.execute(this, ttop);
+        for (uint t=0; t<threads; ++t)
+            signature += threads_[t].result;
     }
     // std::cout << "-> Sig " << signature << "\n";
     return signature;
