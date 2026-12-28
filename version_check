@@ -13,7 +13,7 @@ my ($name, $install_lib, $new_version, $module) = @ARGV;
 
 $module =~ s{^lib/}{} || die "Module '$module' does not start with lib/\n";
 my $package = $module;
-$package =~ s/\.pm\z//i || die "Module '$package' does not end on .pm\n";
+$package =~ s/\.pm\z//i || die "Module '$package' does not end in .pm\n";
 $package =~ s{/}{::}g;
 for my $inc ($install_lib, grep !m{^(?:./|)(?:blib\b|\.\z)}i, @INC) {
     # print STDERR "Check $inc\n";
@@ -32,7 +32,7 @@ for my $inc ($install_lib, grep !m{^(?:./|)(?:blib\b|\.\z)}i, @INC) {
 
         # Sanity check
         eval { $package->VERSION($old_version) };
-        die "package $package version $old_version from '$inc/$module is incompatible with itself: $@" if $@;
+        die "package $package version $old_version from '$inc/$module' is incompatible with itself: $@" if $@;
 
         # Real check
         eval { $package->VERSION($new_version) };
