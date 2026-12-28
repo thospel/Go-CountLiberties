@@ -3075,15 +3075,16 @@ ALWAYS_INLINE
 void CountLiberties::_process(bool inject, int direction, Args args,
                               Stones from, bool left_black,
                               ThreadData& thread_data) {
-// #ifndef NDEBUG
+#ifdef __OPTIMIZE__
     // Make sure these tests get shortcircuited
+    // (without optimization nothing gets inlined. That is slow but still works)
     if (!__builtin_constant_p(inject))
         fatal("inlining did not make inject a constant");
     if (!__builtin_constant_p(direction))
         fatal("inlining did not make direction a constant");
     if (!__builtin_constant_p(left_black))
         fatal("inlining did not make left_black a constant");
-// #endif /* NDEBUG */
+#endif /* __OPTIMIZE__ */
 
     // std::cout << "   From: " << from << "[[" << args.stones0 << ", " << args.stones1 << "], [" << args.rstones0 << ", " << args.rstones1 << "]] (final)\n";
 
