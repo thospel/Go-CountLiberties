@@ -548,8 +548,13 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                     my $max = $counter->maximum;
                     push @max, $max;
                     my $expect = lower_bound($x, $height);
-                    die sprintf("HYPOTHESIS FAIL: Expected %d, got %d\n",
-                           $expect, $max) if $expect != $max;
+                    # The lower bound is reached by an actual group, so a smaller
+                    # maximum is a program error. A larger maximum would show that
+                    # the hypothesis that the lower bound is exact is wrong.
+                    die sprintf("PROGRAM ERROR: Expected at least %d, got %d for board %dx%d\n",
+                           $expect, $max, $x, $height) if $max < $expect;
+                    warn sprintf("HYPOTHESIS FAIL: Expected %d, got %d for board %dx%d\n",
+                           $expect, $max, $x, $height) if $max > $expect;
                 }
 
                 if ($solution) {
