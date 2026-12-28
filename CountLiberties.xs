@@ -76,8 +76,12 @@
 #include <atomic>
 #include <mutex>
 #include <condition_variable>
+#include <functional>
+#include <memory>
+#include <unordered_map>
 
 #include <sched.h>
+#include <sys/resource.h>
 
 // These are actually in revision.cpp
 extern char const revision_system[];
@@ -4414,6 +4418,1291 @@ CountLiberties::~CountLiberties() {
     delete[] sizes_;
 }
 
+/* ========================================================================= */
+
+/*
+ CountChains: the same maximum with columns that only remember how many chains
+ they have, not which stones are connected.
+
+ The board is built point by point, column after column. In each column points
+ are added from both edges inwards: rows 0, height-1, 1, height-2, ... The front
+ is the last known point of every row, so the upper and lower rows of the front
+ are already in the newest board column and the rows in the middle are still in
+ the previous one. A chain is a set of connected stones, the group is the
+ complete result on the board. A column describes a front with:
+
+   - the stones (the pattern)
+   - the open points: empty points that no stone touches (yet)
+   - the number of chains. Every chain has at least one stone in the front
+   - the number of liberties so far
+   - the joins: there are 2 places where a point of the newest board column is
+     next to a row that is still in the previous board column (the upper and the
+     lower meeting place). Those 2 points do not touch, but if both are stones
+     and there was also a stone at the left of the newest one then they are
+     surely one chain. There is one bit for each meeting place
+
+ A run is a series of stones directly below each other in the front. A run ends
+ at a meeting place, except if its join bit is set. All stones of a run are
+ connected, so there can never be more chains than runs.
+
+ Adding a point:
+
+   - Empty: it is a liberty if a stone touches it, otherwise it is open. The
+     number of chains stays the same and must still be at most the number of
+     runs. The only exception is a front without any stone and one chain: the
+     group is finished and no stone may follow.
+   - Stone: the open points next to it become liberties. If it touches no other
+     stones there is one more chain. If it touches m stones these can be in 1 to
+     m different chains, so the number of chains goes down by 0 to m-1 (less if
+     join bits show that some are the same chain). Which of these are possible
+     is not known anymore, so a new column is made for each of them.
+
+ At the right edge a column must have exactly 1 chain.
+
+ For every real group one of the choices is always the one that really happens,
+ so the maximum that is found is never too low. It could be too high since a
+ combination of choices may be impossible for a real group. So the result only
+ is a proof if there is a group that has that many liberties.
+
+ Dropping columns. Column F covers column G of the same front if
+
+   1. F has a stone in every row where G has a stone
+   2. liberties(F) >= liberties(G) + (points that are open in G but not in F)
+   3. F has 1 chain, or chains(F) <= chains(G) - m, where m is how many times
+      runs of G get connected by the extra stones and joins of F
+
+ A column that is covered by another one can be dropped. Compare a column F with
+ the front X of a real group, with its real connections. Call F good for X if 1
+ and 2 hold, and if F has at most as many chains as X has left after connecting
+ the chains of X that have stones in the same run of F.
+
+   - If F is good for X and the group adds a point, then F can add the same
+     point and still be good. The extra stones of F only touch more points, so F
+     gets every liberty X gets, except for points that are open in X and not in
+     F, but these were counted in 2. If chains of X get connected, or a stone
+     touches an extra stone of F, then one of the choices for the number of
+     chains of F follows that. If a run of F disappears the runs that are left
+     are enough, since each chain of X still has a stone in the front.
+   - If G is good for X and F covers G, then F is good for X, since at most m
+     more chains of X get connected and there is always at least one left.
+   - At the right edge X is one group, so a column that is good for it has 1
+     chain and at least as many liberties.
+
+ So for every real group there always is a column that is good for it, whatever
+ gets dropped, even if columns are dropped for others that are only equally
+ good. This uses nothing about loops or about stones at the edge of the board.
+
+ A column turned upside down has the same future, but upside down. So after both
+ points of a pair of rows only one of these two columns is kept.
+
+ The columns of the next board column only depend on the current ones. So when a
+ complete set repeats, apart from a fixed increase of the liberties, it keeps
+ repeating and the maximum is known for every width.
+
+ How the columns are stored. The rows are divided in the top 5 rows and the
+ lower rows. The pattern of the lower rows is called lower_rows in the code. For
+ each lower_rows the columns of the 32 patterns that the top rows can have are
+ stored together. Example for height 19: the lower rows are 14 rows, so there are
+ 2**14 = 16384 different lower_rows. For the lower_rows with only a stone in row
+ 7 by_lower_rows has the address of the columns of the pattern with just that
+ stone. These are directly followed by the columns of the pattern that also has a
+ stone in row 0, and so on for all 32 patterns.
+
+ The columns of many lower_rows are in one piece of memory (ColumnMemory, 1 MiB).
+ That can be used again as soon as none of its columns are needed anymore. To make
+ that happen early the lower_rows are handled in a special order
+ (lower_rows_in_release_order_), where all lower_rows that are needed to make the
+ same new columns are close together. LowerRowsReleasedTogether are lower_rows
+ whose columns are released at the same time.
+*/
+class CountChains {
+  public:
+    // Which rows have a stone. Bit 0 is the top row
+    typedef uint32_t Pattern;
+    // One column in a single number, without the pattern. From low to high bit:
+    //   closed:    one bit per row, 0 if the point is open, 1 otherwise
+    //   joins:     one bit for each meeting place (upper, lower)
+    //   chains:    number of chains
+    //   shortfall: how many liberties it has less than reference_liberties_
+    // For columns with the same pattern this means that a column can only be
+    // covered by one with a lower (or the same) number
+    typedef uint64_t PackedColumn;
+
+    enum {
+        MAX_HEIGHT		= sizeof(Pattern)*CHAR_BIT-1,	// 31
+        JOIN_UPPER		= 1,
+        JOIN_LOWER		= 2,
+        JOIN_BITS		= 2,
+        // PackedColumn has at least this many bits for the shortfall
+        MIN_SHORTFALL_BITS	= 7,
+        // Columns of patterns that only differ in the top rows are stored
+        // together
+        NR_TOP_ROWS		= 5,
+        NR_TOP_ROWS_PATTERNS	= 1 << NR_TOP_ROWS,		// 32
+        // More pairs release memory earlier but there is more to administrate
+        MAX_RELEASE_ROW_PAIRS	= 6,
+        // How many rows of the drop table are done together. This must fit in
+        // the level 2 cache: 2**13 * 16 bytes = 128 KiB
+        DROP_TABLE_ROWS_IN_CACHE = 13,
+        // The drop table is for 0 to 15 chains
+        DROP_TABLE_CHAIN_COUNTS	= 16,
+        // Closeness of the best column in the drop table. Every liberty less
+        // makes it one lower
+        CLOSENESS_OF_BEST	= 250,
+        // Bytes read or written for each stored column can be more than needed
+        SPARE_BYTES		= sizeof(PackedColumn),
+    };
+    // Number of columns of a pattern that means "look in nr_if_many"
+    static uint const MANY_COLUMNS = UINT16_MAX;
+
+    CountChains(int height, uint nr_threads = 1, bool save_thread = true);
+    ~CountChains();
+    CountChains(CountChains const&) = delete;
+    CountChains& operator=(CountChains const&) = delete;
+
+    static uint max_height() { return MAX_HEIGHT; }
+    // Estimated number of bytes needed for a given height
+    static double expected_memory(int height);
+    static int bytes_per_column(int height) {
+        return (height + JOIN_BITS + chain_bits(height) + MIN_SHORTFALL_BITS + CHAR_BIT-1) / CHAR_BIT;
+    }
+    // Highest number of bytes that were really in use by this process
+    static size_t peak_memory();
+
+    // Go back to the empty board
+    void clear();
+    // Add the next board column at the right
+    void add_board_column();
+
+    uint height() const { return height_; }
+    // Width of the board up to now
+    uint width() const { return width_; }
+    size_t nr_patterns() const { return nr_patterns_; }
+    int bytes_per_column() const { return column_bytes_; }
+    size_t nr_columns() const { return nr_columns_; }
+    size_t nr_columns(Pattern pattern) const {
+        size_t nr_stored = columns_.nr_by_pattern[pattern];
+        return LIKELY(nr_stored != MANY_COLUMNS) ?
+            nr_stored : columns_.nr_if_many.at(pattern);
+    }
+    // Of a pattern and its upside down version only the lowest one is used
+    bool is_stored(Pattern pattern) const {
+        return pattern <= upside_down(pattern);
+    }
+    // False if there is no way to have exactly one chain
+    bool has_maximum() const { return maximum_ >= 0; }
+    // Most liberties of all columns with one chain
+    int maximum() const { return maximum_; }
+    // Hash of all columns, with liberties relative to the best column
+    uint64_t signature() const { return signature_; }
+    // Copies all columns of one pattern, bytes_per_column() for each, with
+    // liberties relative to the best column
+    void copy_columns(char* destination, Pattern pattern) const COLD;
+
+  private:
+    // Piece of memory with the columns of a number of lower_rows. It is aligned
+    // to BYTES, so the start can be derived from the address of any column. The
+    // size is BYTES, or more if the columns of a single lower_rows need that
+    struct ColumnMemory {
+        static size_t const BYTES = 1 << 20;
+
+        size_t nr_bytes;
+        // How many lower_rows still need it, plus one if a thread is filling it
+        std::atomic<uint> nr_users;
+
+        char* begin() { return reinterpret_cast<char *>(this) + _CACHE_LINE; }
+        char* end()   { return reinterpret_cast<char *>(this) + nr_bytes - SPARE_BYTES; }
+    };
+    // All columns of one front
+    struct ColumnSet {
+        // Number of columns per pattern
+        std::vector<uint16_t> nr_by_pattern;
+        // Address of the columns of all patterns with these lower rows, nullptr
+        // if there are none
+        std::vector<char *> by_lower_rows;
+        // Number of columns of the patterns with MANY_COLUMNS or more columns
+        std::unordered_map<Pattern, size_t> nr_if_many;
+    };
+    // Runs functions on all threads
+    class Workers {
+      public:
+        Workers(uint nr_threads, bool save_thread);
+        ~Workers();
+        uint nr_threads() const { return nr_threads_; }
+        // Call function(thread_nr) once in every thread and wait until all
+        // are done. Throws the first exception any thread had
+        void run(std::function<void(uint)> const& function);
+
+      private:
+        void thread_loop(uint thread_nr);
+        void call_function(uint thread_nr);
+
+        uint const nr_threads_;
+        // 1 if the calling thread also does work
+        uint const save_thread_;
+        std::vector<std::thread> threads_;
+        std::mutex mutex_;
+        std::condition_variable start_condition_;
+        std::condition_variable done_condition_;
+        std::function<void(uint)> const* function_ = nullptr;
+        // Counts calls to run()
+        uint64_t nr_calls_ = 0;
+        uint nr_busy_ = 0;
+        bool stop_ = false;
+        std::exception_ptr exception_;
+    };
+    // The point that gets added
+    struct Point {
+        int row;
+        Pattern stone;
+        // Last point of the board column
+        bool is_last;
+        // The neighbours above and below in the same board column are known
+        bool knows_upper, knows_lower;
+        // The known neighbours at the left, above and below, as rows
+        Pattern neighbours;
+        // First row after each meeting place once the point has been added
+        Pattern run_starts;
+        // The join bit that is not changed by this point
+        uint kept_join;
+        // The new join bit, set if there is a stone at the left of a new stone
+        // and also in the row join_neighbour
+        uint new_join;
+        Pattern join_neighbour;
+        // A single column cannot get more liberties than this
+        uint max_new_liberties;
+    };
+    // The points that get added together: row and height-1-row, or only the
+    // middle row
+    struct PointPair {
+        std::vector<Point> points;
+        // Rows of these points
+        Pattern stones;
+        // The power of 3 that is the weight of the digit for these rows in the
+        // release number, 0 if they do not influence the release number
+        uint release_digit_weight;
+    };
+    // All lower_rows with the same release number:
+    // lower_rows_in_release_order_[begin ... end-1]
+    struct LowerRowsReleasedTogether {
+        size_t begin, end;
+    };
+    typedef std::vector<PackedColumn> PackedColumns;
+    // ColumnsBeingMade::finished[begin ... end-1]
+    struct PartOfFinishedColumns {
+        size_t begin, end;
+    };
+    // The columns that one thread is making
+    struct CACHE_ALIGNED ColumnsBeingMade {
+        // The memory that is being filled with finished columns
+        ColumnMemory* memory = nullptr;
+        char* first_unused_byte = nullptr;
+        // Index says which rows of the point pair have a stone: 1 for the first
+        // point plus 2 for the second point
+        std::array<PackedColumns, 4> before_points, after_first_point, after_all_points;
+        // Columns of all patterns with one or a few lower_rows
+        PackedColumns finished;
+        // Which part of finished belongs to each of these patterns
+        std::array<PartOfFinishedColumns, 4*NR_TOP_ROWS_PATTERNS> finished_by_pattern;
+        // About all columns this thread made
+        size_t nr_columns;
+        uint min_shortfall;
+        int maximum;
+        uint64_t signature;
+    };
+
+    Pattern upside_down(Pattern pattern) const {
+        pattern = (pattern >> 1 & 0x55555555) | (pattern & 0x55555555) << 1;
+        pattern = (pattern >> 2 & 0x33333333) | (pattern & 0x33333333) << 2;
+        pattern = (pattern >> 4 & 0x0f0f0f0f) | (pattern & 0x0f0f0f0f) << 4;
+        return __builtin_bswap32(pattern) >> (32 - height_);
+    }
+    PackedColumn upside_down_column(PackedColumn column) const {
+        PackedColumn joins = column >> height_;
+        return
+            (column & ~low_bits(height_+JOIN_BITS)) |
+            (joins & JOIN_UPPER) << (height_+1) |
+            (joins & JOIN_LOWER) >> 1 << height_ |
+            upside_down(column & all_rows_);
+    }
+    // Bits needed for the number of chains. The front has at most 3 parts
+    // between meeting places, so at most (height+3)/2 runs
+    static int chain_bits(int height) {
+        return CHAR_BIT*sizeof(uint) - clz(static_cast<uint>((height+3)/2));
+    }
+    static PackedColumn low_bits(int bits) {
+        return (static_cast<PackedColumn>(1) << bits) - 1;
+    }
+    PackedColumn pack(Pattern closed_points, uint joins, uint nr_chains, uint shortfall) const {
+        return
+            closed_points |
+            static_cast<PackedColumn>(joins)     << height_ |
+            static_cast<PackedColumn>(nr_chains) << chains_shift_ |
+            static_cast<PackedColumn>(shortfall) << shortfall_shift_;
+    }
+    Pattern closed_points(PackedColumn column) const { return column & all_rows_; }
+    uint nr_open_points(PackedColumn column) const {
+        return __builtin_popcount(~column & all_rows_);
+    }
+    uint joins (PackedColumn column) const { return column >> height_ & 3; }
+    uint nr_chains_of(PackedColumn column) const {
+        return column >> chains_shift_ & max_storable_chains_;
+    }
+    uint shortfall(PackedColumn column) const { return column >> shortfall_shift_; }
+
+    PackedColumn load_column(char const* address) const {
+        PackedColumn column;
+        std::memcpy(&column, address, sizeof(column));
+        return column & column_mask_;
+    }
+    // Overwrites SPARE_BYTES - column_bytes_ bytes after the column
+    static void store_column(char* address, PackedColumn column) {
+        std::memcpy(address, &column, sizeof(column));
+    }
+
+    static size_t lower_rows_of(Pattern pattern) { return pattern / NR_TOP_ROWS_PATTERNS; }
+    // Number of patterns with the same lower rows
+    size_t nr_top_rows_patterns() const {
+        return std::min<size_t>(nr_patterns_, NR_TOP_ROWS_PATTERNS);
+    }
+    // Number of patterns of the lower rows
+    size_t nr_lower_rows() const { return nr_patterns_ / nr_top_rows_patterns(); }
+    // Where the columns of pattern are in columns_
+    char const* address_of_columns(Pattern pattern) const;
+
+    // Where the program is, for error messages
+    std::string board_position() const COLD;
+    void throw_does_not_fit(uint nr_chains, uint shortfall) const COLD NORETURN;
+
+    PointPair make_point_pair(int first_point) const;
+    void make_release_order();
+    uint release_digit_weight(int upper_row) const;
+
+    ColumnMemory* new_column_memory(size_t nr_bytes);
+    void release_column_memory(ColumnMemory* column_memory);
+    // Set columns to nullptr after giving back its memory
+    void release_columns(char*& columns);
+    char* reserve_column_memory(ColumnsBeingMade& being_made, size_t nr_bytes);
+    void stop_filling_column_memory(ColumnsBeingMade& being_made);
+    void store_finished_columns(ColumnsBeingMade& being_made, size_t lower_rows,
+                                PartOfFinishedColumns const* finished_by_top_rows);
+
+    // Append all columns of pattern to columns
+    void load_columns(Pattern pattern, PackedColumns& columns) const;
+    int nr_runs(Pattern pattern, Point const& point) const {
+        return __builtin_popcount(pattern & ~(pattern << 1 & ~point.run_starts));
+    }
+    void add_empty(Point const& point, Pattern pattern,
+                   PackedColumns const& columns_before, PackedColumns& columns_after) const HOT;
+    void add_stone(Point const& point, Pattern pattern,
+                   PackedColumns const& columns_before, PackedColumns& columns_after) const HOT;
+    // F and G have the same pattern
+    bool covers(PackedColumn f, PackedColumn g) const;
+    void drop_covered_by_same_pattern(PackedColumns& columns) const HOT;
+
+    void add_point_pair(PointPair const& pair);
+    void add_point_pair_to_lower_rows(PointPair const& pair, size_t lower_rows,
+                                      ColumnsBeingMade& being_made) HOT;
+    void add_point_pair_to_pattern(PointPair const& pair, Pattern pattern,
+                                   uint points_in_lower_rows,
+                                   ColumnsBeingMade& being_made) HOT;
+    // If a single stone is added to pattern in the given row, the best columns
+    // with that stone (or even more stones)
+    __m128i best_columns_with_stone(Pattern pattern, int row) const;
+    void fill_drop_table() HOT;
+    // Uses the drop table
+    void drop_covered_by_more_stones(bool board_column_done) HOT;
+
+    int const height_;
+    size_t const nr_patterns_;
+    Pattern const all_rows_;
+    int chains_shift_, shortfall_shift_, column_bytes_;
+    uint max_storable_chains_, max_storable_shortfall_;
+    PackedColumn column_mask_;
+    std::vector<PointPair> point_pairs_;
+
+    // Release number of lower_rows: each of some pairs of rows (row and
+    // height-1-row) has no stones (0), 2 stones (1) or one stone (2). These are
+    // the digits of a number with base 3. So a pattern and its upside down
+    // version have the same release number. Adding a pair of points only needs
+    // columns with release numbers that differ in at most one digit. By going
+    // through the release numbers one by one the memory of the previous front is
+    // released while the next one is made
+    int nr_release_row_pairs_;
+    std::vector<uint> lower_rows_in_release_order_;
+    // Index is the release number
+    std::vector<LowerRowsReleasedTogether> released_together_;
+
+    ColumnSet columns_, next_columns_;
+    size_t nr_columns_;
+    // A column has reference_liberties_ - shortfall liberties
+    int reference_liberties_;
+    uint min_shortfall_;
+    uint width_;
+    int nr_points_done_;
+    int maximum_;
+    uint64_t signature_;
+
+    // For each pattern one byte for every number of chains. That byte is about
+    // the columns with these stones or more that are good enough to cover a
+    // column with exactly these stones, this number of chains and no open points,
+    // if you don't look at the liberties. The byte is CLOSENESS_OF_BEST minus how
+    // many liberties the best of them has less than the best of all columns, or
+    // 0 if there is none
+    // Columns that do not fit in the table are left out, that is always safe
+    __m128i* drop_table_ = nullptr;
+
+    std::vector<ColumnsBeingMade> being_made_by_thread_;
+    std::mutex mutex_;		// Protects unused_column_memory_ and nr_if_many
+    std::vector<ColumnMemory *> unused_column_memory_;
+    // Last since threads must be gone before the rest is destroyed
+    Workers workers_;
+};
+
+/* ========================================================================= */
+
+CountChains::Workers::Workers(uint nr_threads, bool save_thread) :
+    nr_threads_{nr_threads},
+    save_thread_{save_thread ? 1U : 0U}
+{
+    if (nr_threads < 1)
+        throw std::out_of_range("Need at least 1 thread");
+    if (nr_threads > CountLiberties::MAX_THREADS)
+        throw std::out_of_range("Cannot use more than " + std::to_string(CountLiberties::MAX_THREADS) + " threads");
+    for (uint thread_nr = save_thread_; thread_nr < nr_threads_; ++thread_nr)
+        threads_.emplace_back(&Workers::thread_loop, this, thread_nr);
+}
+
+CountChains::Workers::~Workers() {
+    {
+        std::unique_lock<std::mutex> lock{mutex_};
+        stop_ = true;
+    }
+    start_condition_.notify_all();
+    for (auto& thread: threads_) thread.join();
+}
+
+void CountChains::Workers::call_function(uint thread_nr) {
+    try {
+        (*function_)(thread_nr);
+    } catch(...) {
+        std::unique_lock<std::mutex> lock{mutex_};
+        if (!exception_) exception_ = std::current_exception();
+    }
+}
+
+void CountChains::Workers::thread_loop(uint thread_nr) {
+    uint64_t nr_calls_done = 0;
+    while (true) {
+        {
+            std::unique_lock<std::mutex> lock{mutex_};
+            start_condition_.wait(lock, [&]{ return stop_ || nr_calls_ != nr_calls_done; });
+            if (stop_) return;
+            nr_calls_done = nr_calls_;
+        }
+        call_function(thread_nr);
+        std::unique_lock<std::mutex> lock{mutex_};
+        if (--nr_busy_ == 0) done_condition_.notify_one();
+    }
+}
+
+void CountChains::Workers::run(std::function<void(uint)> const& function) {
+    {
+        std::unique_lock<std::mutex> lock{mutex_};
+        function_ = &function;
+        nr_busy_  = threads_.size();
+        ++nr_calls_;
+    }
+    start_condition_.notify_all();
+    if (save_thread_) call_function(0);
+    std::unique_lock<std::mutex> lock{mutex_};
+    done_condition_.wait(lock, [&]{ return nr_busy_ == 0; });
+    if (exception_) {
+        std::exception_ptr exception;
+        std::swap(exception, exception_);
+        std::rethrow_exception(exception);
+    }
+}
+
+/* ========================================================================= */
+
+CountChains::CountChains(int height, uint nr_threads, bool save_thread) :
+    height_{height >= 1 && height <= MAX_HEIGHT ? height :
+            throw std::out_of_range("Height must be between 1 and " + std::to_string(MAX_HEIGHT))},
+    nr_patterns_{static_cast<size_t>(1) << height},
+    all_rows_{static_cast<Pattern>(nr_patterns_ - 1)},
+    workers_{nr_threads, save_thread}
+{
+    chains_shift_           = height_ + JOIN_BITS;
+    shortfall_shift_        = chains_shift_ + chain_bits(height_);
+    column_bytes_           = bytes_per_column(height_);
+    max_storable_chains_    = low_bits(chain_bits(height_));
+    max_storable_shortfall_ = low_bits(column_bytes_ * CHAR_BIT - shortfall_shift_);
+    column_mask_            = low_bits(column_bytes_ * CHAR_BIT);
+
+    make_release_order();
+    for (int point=0; point < height_; point += 2)
+        point_pairs_.emplace_back(make_point_pair(point));
+
+    for (auto column_set: {&columns_, &next_columns_}) {
+        column_set->nr_by_pattern.resize(nr_patterns_);
+        column_set->by_lower_rows.resize(nr_lower_rows());
+    }
+    being_made_by_thread_.resize(workers_.nr_threads());
+
+    void* address;
+    if (posix_memalign(&address, PAGE_SIZE, nr_patterns_ * sizeof(*drop_table_)))
+        throw std::runtime_error("Not enough memory for the drop table of height " + std::to_string(height_));
+    drop_table_ = static_cast<__m128i *>(address);
+
+    clear();
+}
+
+CountChains::~CountChains() {
+    for (auto& being_made: being_made_by_thread_) stop_filling_column_memory(being_made);
+    for (auto column_set: {&columns_, &next_columns_})
+        for (auto& columns: column_set->by_lower_rows) release_columns(columns);
+    for (auto column_memory: unused_column_memory_) free(column_memory);
+    free(drop_table_);
+}
+
+void CountChains::clear() {
+    for (auto& being_made: being_made_by_thread_) stop_filling_column_memory(being_made);
+    for (auto column_set: {&columns_, &next_columns_}) {
+        for (auto& columns: column_set->by_lower_rows) release_columns(columns);
+        std::fill(column_set->nr_by_pattern.begin(), column_set->nr_by_pattern.end(), 0);
+        column_set->nr_if_many.clear();
+    }
+
+    width_ = 0;
+    nr_points_done_ = 0;
+    maximum_ = -1;
+    signature_ = 0;
+    reference_liberties_ = 0;
+    min_shortfall_ = 0;
+    nr_columns_ = 1;
+
+    // The left edge of the board: no stones and nothing that can still become a
+    // liberty
+    auto& being_made = being_made_by_thread_[0];
+    columns_.by_lower_rows[0] = reserve_column_memory(being_made, column_bytes_);
+    store_column(columns_.by_lower_rows[0], pack(all_rows_, 0, 0, 0));
+    columns_.nr_by_pattern[0] = 1;
+    stop_filling_column_memory(being_made);
+}
+
+double CountChains::expected_memory(int height) {
+    // The drop table, and for both column sets the number of columns per
+    // pattern and the addresses in by_lower_rows
+    double fixed_bytes = std::pow(2., height) *
+        (sizeof(*drop_table_) + 2*sizeof(uint16_t) + 2*sizeof(char *) / NR_TOP_ROWS_PATTERNS);
+    // Measured: about 156 million columns in memory at height 24 and 2.17 times
+    // as many for each extra row
+    double nr_columns = 156e6 * std::pow(2.17, height - 24);
+    return fixed_bytes + nr_columns * bytes_per_column(height);
+}
+
+size_t CountChains::peak_memory() {
+    struct rusage usage;
+    if (getrusage(RUSAGE_SELF, &usage)) return 0;
+    // KiB on linux
+    return static_cast<size_t>(usage.ru_maxrss) * 1024;
+}
+
+std::string CountChains::board_position() const {
+    return "height " + std::to_string(height_) +
+        ", width " + std::to_string(width_) +
+        ", point " + std::to_string(nr_points_done_ + 1);
+}
+
+void CountChains::throw_does_not_fit(uint nr_chains, uint shortfall) const {
+    throw std::overflow_error
+        (nr_chains > max_storable_chains_ ?
+         "A column with " + std::to_string(nr_chains) + " chains does not fit at " + board_position() + " (at most " + std::to_string(max_storable_chains_) + ")" :
+         "A column with " + std::to_string(shortfall) + " liberties less than the best does not fit at " + board_position() + " (at most " + std::to_string(max_storable_shortfall_) + ")");
+}
+
+/* ========================================================================= */
+
+auto CountChains::make_point_pair(int first_point) const -> PointPair {
+    PointPair pair;
+    pair.stones = 0;
+    for (int point_nr = first_point; point_nr < first_point+2 && point_nr < height_; ++point_nr) {
+        bool from_top = point_nr % 2 == 0;
+        Point point;
+        point.row     = from_top ? point_nr/2 : height_-1 - point_nr/2;
+        point.stone   = static_cast<Pattern>(1) << point.row;
+        point.is_last = point_nr == height_-1;
+        point.knows_upper = point.row > 0         && (from_top  || point.is_last);
+        point.knows_lower = point.row < height_-1 && (!from_top || point.is_last);
+        point.neighbours = point.stone |
+            (point.knows_upper ? point.stone >> 1 : 0) |
+            (point.knows_lower ? point.stone << 1 : 0);
+        point.max_new_liberties = __builtin_popcount(point.neighbours);
+        point.run_starts = 0;
+        point.kept_join = point.new_join = 0;
+        point.join_neighbour = 0;
+        if (!point.is_last) {
+            // How many rows are already in the newest board column
+            int nr_new_top_rows = point_nr/2+1, nr_new_bottom_rows = (point_nr+1)/2;
+            point.run_starts = static_cast<Pattern>(1) << nr_new_top_rows;
+            if (nr_new_bottom_rows) point.run_starts |= static_cast<Pattern>(1) << (height_-nr_new_bottom_rows);
+            point.kept_join = from_top ? JOIN_LOWER : JOIN_UPPER;
+            point.new_join  = from_top ? JOIN_UPPER : JOIN_LOWER;
+            point.join_neighbour = from_top ? point.stone << 1 : point.stone >> 1;
+        }
+        pair.points.emplace_back(point);
+        pair.stones |= point.stone;
+    }
+    pair.release_digit_weight = release_digit_weight(first_point/2);
+    return pair;
+}
+
+// The release number does not depend on the top rows, so all patterns with the
+// same lower rows have the same release number
+uint CountChains::release_digit_weight(int upper_row) const {
+    if (upper_row < NR_TOP_ROWS || upper_row >= NR_TOP_ROWS + nr_release_row_pairs_)
+        return 0;
+    uint digit_weight = 1;
+    while (--upper_row >= NR_TOP_ROWS) digit_weight *= 3;
+    return digit_weight;
+}
+
+void CountChains::make_release_order() {
+    nr_release_row_pairs_ = std::min(std::max(height_ / 2 - NR_TOP_ROWS, 0), static_cast<int>(MAX_RELEASE_ROW_PAIRS));
+    size_t nr_release_numbers = 1;
+    for (int i=0; i<nr_release_row_pairs_; ++i) nr_release_numbers *= 3;
+
+    // Sort all lower_rows by release number with a counting sort
+    std::vector<uint16_t> release_numbers(nr_lower_rows());
+    std::vector<size_t> next_index(nr_release_numbers+1);
+    for (size_t lower_rows = 0; lower_rows < nr_lower_rows(); ++lower_rows) {
+        Pattern pattern = lower_rows * NR_TOP_ROWS_PATTERNS;
+        uint release_number = 0;
+        for (int row = NR_TOP_ROWS; row < NR_TOP_ROWS + nr_release_row_pairs_; ++row) {
+            bool upper_stone = pattern >> row & 1;
+            bool lower_stone = pattern >> (height_-1-row) & 1;
+            release_number += release_digit_weight(row) *
+                (upper_stone != lower_stone ? 2 : upper_stone);
+        }
+        release_numbers[lower_rows] = release_number;
+        ++next_index[release_number+1];
+    }
+    for (size_t release_number = 0; release_number < nr_release_numbers; ++release_number) {
+        next_index[release_number+1] += next_index[release_number];
+        released_together_.emplace_back
+            (LowerRowsReleasedTogether{next_index[release_number], next_index[release_number+1]});
+    }
+    lower_rows_in_release_order_.resize(nr_lower_rows());
+    for (size_t lower_rows = 0; lower_rows < nr_lower_rows(); ++lower_rows)
+        lower_rows_in_release_order_[next_index[release_numbers[lower_rows]]++] = lower_rows;
+}
+
+/* ========================================================================= */
+
+// The caller counts as one user
+auto CountChains::new_column_memory(size_t nr_bytes) -> ColumnMemory* {
+    if (nr_bytes == ColumnMemory::BYTES) {
+        std::unique_lock<std::mutex> lock{mutex_};
+        if (!unused_column_memory_.empty()) {
+            auto column_memory = unused_column_memory_.back();
+            unused_column_memory_.pop_back();
+            column_memory->nr_users = 1;
+            return column_memory;
+        }
+    }
+    void* address;
+    if (posix_memalign(&address, ColumnMemory::BYTES, nr_bytes))
+        throw std::runtime_error("Not enough memory at " + board_position());
+    auto column_memory = new(address) ColumnMemory;
+    column_memory->nr_bytes = nr_bytes;
+    column_memory->nr_users = 1;
+    return column_memory;
+}
+
+// One of the users does not need this memory anymore
+void CountChains::release_column_memory(ColumnMemory* column_memory) {
+    if (--column_memory->nr_users) return;
+    if (column_memory->nr_bytes == ColumnMemory::BYTES) {
+        std::unique_lock<std::mutex> lock{mutex_};
+        unused_column_memory_.emplace_back(column_memory);
+    } else
+        free(column_memory);
+}
+
+void CountChains::release_columns(char*& columns) {
+    if (!columns) return;
+    release_column_memory(reinterpret_cast<ColumnMemory *>
+                          (reinterpret_cast<uintptr_t>(columns) & ~static_cast<uintptr_t>(ColumnMemory::BYTES-1)));
+    columns = nullptr;
+}
+
+void CountChains::stop_filling_column_memory(ColumnsBeingMade& being_made) {
+    if (being_made.memory) release_column_memory(being_made.memory);
+    being_made.memory = nullptr;
+    being_made.first_unused_byte = nullptr;
+}
+
+// Get memory for the columns of one lower_rows
+char* CountChains::reserve_column_memory(ColumnsBeingMade& being_made, size_t nr_bytes) {
+    if (!being_made.memory ||
+        static_cast<size_t>(being_made.memory->end() - being_made.first_unused_byte) < nr_bytes) {
+        stop_filling_column_memory(being_made);
+        size_t nr_bytes_with_overhead = _CACHE_LINE + nr_bytes + SPARE_BYTES;
+        if (nr_bytes_with_overhead > ColumnMemory::BYTES)
+            // This memory is for one lower_rows only
+            return new_column_memory(nr_bytes_with_overhead)->begin();
+        being_made.memory = new_column_memory(ColumnMemory::BYTES);
+        being_made.first_unused_byte = being_made.memory->begin();
+    }
+    char* columns = being_made.first_unused_byte;
+    being_made.first_unused_byte += nr_bytes;
+    ++being_made.memory->nr_users;
+    return columns;
+}
+
+// Store the columns of all patterns with these lower rows in next_columns_.
+// finished_by_top_rows says for each pattern of the top rows which part of
+// being_made.finished it has
+void CountChains::store_finished_columns(ColumnsBeingMade& being_made, size_t lower_rows,
+                                         PartOfFinishedColumns const* finished_by_top_rows) {
+    size_t nr_columns = 0;
+    for (size_t top_rows = 0; top_rows < nr_top_rows_patterns(); ++top_rows) {
+        Pattern pattern = lower_rows * NR_TOP_ROWS_PATTERNS + top_rows;
+        size_t nr_pattern_columns = finished_by_top_rows[top_rows].end - finished_by_top_rows[top_rows].begin;
+        nr_columns += nr_pattern_columns;
+        if (UNLIKELY(nr_pattern_columns >= MANY_COLUMNS)) {
+            std::unique_lock<std::mutex> lock{mutex_};
+            next_columns_.nr_if_many[pattern] = nr_pattern_columns;
+            nr_pattern_columns = MANY_COLUMNS;
+        }
+        next_columns_.nr_by_pattern[pattern] = nr_pattern_columns;
+    }
+    being_made.nr_columns += nr_columns;
+    if (!nr_columns) {
+        next_columns_.by_lower_rows[lower_rows] = nullptr;
+        return;
+    }
+    char* column_address = reserve_column_memory(being_made, nr_columns * column_bytes_);
+    next_columns_.by_lower_rows[lower_rows] = column_address;
+    for (size_t top_rows = 0; top_rows < nr_top_rows_patterns(); ++top_rows)
+        for (size_t i = finished_by_top_rows[top_rows].begin; i < finished_by_top_rows[top_rows].end; ++i) {
+            store_column(column_address, being_made.finished[i]);
+            column_address += column_bytes_;
+        }
+}
+
+char const* CountChains::address_of_columns(Pattern pattern) const {
+    size_t lower_rows = lower_rows_of(pattern);
+    size_t nr_columns_before = 0;
+    for (Pattern before = lower_rows * NR_TOP_ROWS_PATTERNS; before < pattern; ++before)
+        nr_columns_before += nr_columns(before);
+    return columns_.by_lower_rows[lower_rows] + nr_columns_before * column_bytes_;
+}
+
+void CountChains::load_columns(Pattern pattern, PackedColumns& columns) const {
+    Pattern stored_pattern = std::min(pattern, upside_down(pattern));
+    size_t nr_loaded = nr_columns(stored_pattern);
+    if (!nr_loaded) return;
+    char const* column_address = address_of_columns(stored_pattern);
+    size_t old_size = columns.size();
+    columns.resize(old_size + nr_loaded);
+    auto* loaded = &columns[old_size];
+    for (size_t i=0; i<nr_loaded; ++i, column_address += column_bytes_)
+        loaded[i] = load_column(column_address);
+    if (stored_pattern != pattern)
+        for (size_t i=0; i<nr_loaded; ++i) loaded[i] = upside_down_column(loaded[i]);
+}
+
+void CountChains::copy_columns(char* destination, Pattern pattern) const {
+    PackedColumns columns;
+    if (is_stored(pattern)) load_columns(pattern, columns);
+    for (auto column: columns) {
+        for (int i=0; i<column_bytes_; ++i) *destination++ = column >> i * CHAR_BIT;
+    }
+}
+
+/* ========================================================================= */
+
+// pattern still has the point at the left in the row of the new point
+void CountChains::add_empty(Point const& point, Pattern pattern,
+                            PackedColumns const& columns_before, PackedColumns& columns_after) const {
+    bool is_liberty = pattern & point.neighbours;
+    Pattern new_pattern = pattern & ~point.stone;
+    int nr_new_runs = nr_runs(new_pattern, point);
+    PackedColumn const added_shortfall = pack(0, 0, 0, point.max_new_liberties - is_liberty);
+    PackedColumn const kept_bits = ~pack(point.stone, 3 & ~point.kept_join, 0, 0);
+    PackedColumn const set_bits  = is_liberty ? pack(point.stone, 0, 0, 0) : 0;
+    for (auto column: columns_before) {
+        uint nr_chains = nr_chains_of(column);
+        column = (column & kept_bits) | set_bits;
+        if (static_cast<int>(nr_chains) > nr_new_runs - __builtin_popcount(joins(column)) &&
+            !(nr_chains == 1 && !new_pattern)) continue;
+        column += added_shortfall;
+        if (UNLIKELY(column > column_mask_)) throw_does_not_fit(nr_chains, shortfall(column));
+        columns_after.emplace_back(column);
+    }
+}
+
+void CountChains::add_stone(Point const& point, Pattern pattern,
+                            PackedColumns const& columns_before, PackedColumns& columns_after) const {
+    bool stone_at_left = pattern & point.stone;
+    uint nr_touched = __builtin_popcount(pattern & point.neighbours);
+    int nr_new_runs = nr_runs(pattern | point.stone, point);
+    // The join bits that say that 2 of the touched stones are the same chain
+    uint same_chain_joins = stone_at_left ?
+        (point.knows_upper ? static_cast<uint>(JOIN_UPPER) : 0) |
+        (point.knows_lower ? static_cast<uint>(JOIN_LOWER) : 0) : 0;
+    uint new_join = stone_at_left && (pattern & point.join_neighbour) ? point.new_join : 0;
+    for (auto column: columns_before) {
+        uint nr_chains = nr_chains_of(column);
+        // The group was already finished
+        if (nr_chains && !pattern) continue;
+        uint old_joins = joins(column);
+        uint new_joins = (old_joins & point.kept_join) | new_join;
+        uint new_shortfall = shortfall(column) + point.max_new_liberties -
+            __builtin_popcount(~column & point.neighbours);
+        if (UNLIKELY(new_shortfall > max_storable_shortfall_)) throw_does_not_fit(0, new_shortfall);
+        Pattern new_closed_points = closed_points(column) | point.neighbours;
+        int max_nr_chains = nr_new_runs - __builtin_popcount(new_joins);
+
+        int most_chains, fewest_chains;
+        if (nr_touched) {
+            most_chains = nr_chains;
+            fewest_chains = nr_chains + 1 + __builtin_popcount(old_joins & same_chain_joins) - nr_touched;
+            if (fewest_chains < 1) fewest_chains = 1;
+        } else
+            most_chains = fewest_chains = nr_chains + 1;
+        if (most_chains > max_nr_chains) most_chains = max_nr_chains;
+        if (most_chains >= fewest_chains && UNLIKELY(most_chains > static_cast<int>(max_storable_chains_))) throw_does_not_fit(most_chains, 0);
+        for (int new_nr_chains = fewest_chains; new_nr_chains <= most_chains; ++new_nr_chains)
+            columns_after.emplace_back(pack(new_closed_points, new_joins, new_nr_chains, new_shortfall));
+    }
+}
+
+ALWAYS_INLINE
+bool CountChains::covers(PackedColumn f, PackedColumn g) const {
+    uint nr_chains_f = nr_chains_of(f);
+    // Both have the same stones, so only the joins of F can connect runs of G
+    return
+        shortfall(f) + __builtin_popcount(closed_points(f) & ~g) <= shortfall(g) &&
+        nr_chains_f &&
+        (nr_chains_f == 1 ||
+         nr_chains_f + __builtin_popcount(joins(f) & ~joins(g)) <= nr_chains_of(g));
+}
+
+void CountChains::drop_covered_by_same_pattern(PackedColumns& columns) const {
+    if (columns.size() < 2) return;
+    // A column can only be covered by an earlier one after sorting
+    std::sort(columns.begin(), columns.end());
+    auto* begin = &columns[0];
+    auto* end = begin;
+    for (auto column: columns) {
+        if (nr_chains_of(column)) {
+            auto* f = begin;
+            while (f != end && !covers(*f, column)) ++f;
+            if (f != end) continue;
+        }
+        *end++ = column;
+    }
+    columns.resize(end - begin);
+}
+
+// Make all columns of the patterns that only differ from pattern in the rows of
+// the pair. pattern has no stones in these rows.
+// Bit i of points_in_lower_rows is set if point i is not in the top rows. The
+// results go to being_made.finished, finished_by_pattern says where
+void CountChains::add_point_pair_to_pattern(PointPair const& pair, Pattern pattern,
+                                            uint points_in_lower_rows,
+                                            ColumnsBeingMade& being_made) {
+    uint nr_points = pair.points.size();
+    // pair_stones says which points of the pair have a stone: 1 for the first
+    // point plus 2 for the second point
+    uint end_pair_stones = 1 << nr_points;
+    auto with_pair_stones = [&](uint pair_stones) -> Pattern {
+        Pattern with_stones = pattern;
+        for (uint i=0; i<nr_points; ++i)
+            if (pair_stones >> i & 1) with_stones |= pair.points[i].stone;
+        return with_stones;
+    };
+    // Same pattern upside down. This swaps pair_stones 1 and 2
+    bool is_symmetric = upside_down(pattern) == pattern;
+
+    bool is_needed[4], is_any_needed = false;
+    for (uint pair_stones = 0; pair_stones < end_pair_stones; ++pair_stones) {
+        is_needed[pair_stones] = is_stored(with_pair_stones(pair_stones));
+        is_any_needed |= is_needed[pair_stones];
+    }
+    if (!is_any_needed) return;
+
+    // Needed to make the columns with pair_stones 1 since the upside down
+    // version of the columns with pair_stones 2 is added to these
+    if (is_symmetric && nr_points == 2) is_needed[2] = true;
+
+    for (auto& columns: being_made.before_points)     columns.clear();
+    for (auto& columns: being_made.after_first_point) columns.clear();
+    for (auto& columns: being_made.after_all_points)  columns.clear();
+
+    for (uint pair_stones = 0; pair_stones < end_pair_stones; ++pair_stones)
+        // If symmetric pair_stones 2 is the upside down version of 1, and it
+        // gives the upside down version of what 1 gives
+        if (!(is_symmetric && pair_stones == 2))
+            load_columns(with_pair_stones(pair_stones), being_made.before_points[pair_stones]);
+
+    if (nr_points == 1) {
+        for (uint old_stones = 0; old_stones < 2; ++old_stones) {
+            add_empty(pair.points[0], with_pair_stones(old_stones),
+                      being_made.before_points[old_stones], being_made.after_all_points[0]);
+            add_stone(pair.points[0], with_pair_stones(old_stones),
+                      being_made.before_points[old_stones], being_made.after_all_points[1]);
+        }
+    } else {
+        // The rows of the pair first have the old stones, those of the previous
+        // board column. Then the first and after that the second are replaced
+        for (uint new_first = 0; new_first < 2; ++new_first) {
+            if (!is_needed[new_first] && !is_needed[new_first|2]) continue;
+            for (uint old_second = 0; old_second < 4; old_second += 2) {
+                uint mixed_stones = new_first | old_second;
+                auto& mixed_columns = being_made.after_first_point[mixed_stones];
+                for (uint old_stones = old_second; old_stones < old_second+2; ++old_stones)
+                    if (new_first)
+                        add_stone(pair.points[0], with_pair_stones(old_stones),
+                                  being_made.before_points[old_stones], mixed_columns);
+                    else
+                        add_empty(pair.points[0], with_pair_stones(old_stones),
+                                  being_made.before_points[old_stones], mixed_columns);
+                drop_covered_by_same_pattern(mixed_columns);
+                if (is_needed[new_first])
+                    add_empty(pair.points[1], with_pair_stones(mixed_stones),
+                              mixed_columns, being_made.after_all_points[new_first]);
+                if (is_needed[new_first|2])
+                    add_stone(pair.points[1], with_pair_stones(mixed_stones),
+                              mixed_columns, being_made.after_all_points[new_first|2]);
+            }
+        }
+    }
+
+    if (is_symmetric) {
+        // Keep one of each column and its upside down version
+        if (nr_points == 2) {
+            for (auto column: being_made.after_all_points[2])
+                being_made.after_all_points[1].emplace_back(upside_down_column(column));
+            is_needed[2] = false;
+        }
+        for (uint pair_stones: {0U, end_pair_stones-1})
+            for (auto& column: being_made.after_all_points[pair_stones])
+                column = std::min(column, upside_down_column(column));
+    }
+
+    auto& finished_columns = being_made.finished;
+    for (uint pair_stones = 0; pair_stones < end_pair_stones; ++pair_stones) {
+        if (!is_needed[pair_stones]) continue;
+        auto& columns = being_made.after_all_points[pair_stones];
+        if (columns.empty()) continue;
+        drop_covered_by_same_pattern(columns);
+        being_made.min_shortfall = std::min(being_made.min_shortfall, shortfall(columns[0]));
+        size_t begin = finished_columns.size();
+        finished_columns.insert(finished_columns.end(), columns.begin(), columns.end());
+
+        size_t top_rows = with_pair_stones(pair_stones) % NR_TOP_ROWS_PATTERNS;
+        // Which of the lower_rows that are made together this is
+        uint lower_rows_index = 0;
+        for (uint i=0, index_bit=1; i<nr_points; ++i)
+            if (points_in_lower_rows >> i & 1) {
+                if (pair_stones >> i & 1) lower_rows_index |= index_bit;
+                index_bit <<= 1;
+            }
+        being_made.finished_by_pattern[lower_rows_index * NR_TOP_ROWS_PATTERNS + top_rows] =
+            {begin, finished_columns.size()};
+    }
+}
+
+// Make the columns for lower_rows and for all that differ from it in the rows of
+// the pair
+void CountChains::add_point_pair_to_lower_rows(PointPair const& pair, size_t lower_rows,
+                                               ColumnsBeingMade& being_made) {
+    // The lower_rows to make. With 2 points in the lower rows these have no
+    // stone, only the first, only the second and both
+    std::array<size_t, 4> made_together;
+    uint nr_made_together = 1;
+    uint points_in_lower_rows = 0;
+    made_together[0] = lower_rows;
+    for (uint i=0; i<pair.points.size(); ++i)
+        if (pair.points[i].row >= NR_TOP_ROWS) {
+            points_in_lower_rows |= 1 << i;
+            for (uint j=0; j<nr_made_together; ++j)
+                made_together[nr_made_together+j] = made_together[j] | lower_rows_of(pair.points[i].stone);
+            nr_made_together *= 2;
+        }
+
+    being_made.finished.clear();
+    std::fill_n(being_made.finished_by_pattern.begin(), nr_made_together * NR_TOP_ROWS_PATTERNS,
+                PartOfFinishedColumns{0, 0});
+    for (size_t top_rows = 0; top_rows < nr_top_rows_patterns(); ++top_rows) {
+        Pattern pattern = lower_rows * NR_TOP_ROWS_PATTERNS + top_rows;
+        if (!(pattern & pair.stones))
+            add_point_pair_to_pattern(pair, pattern, points_in_lower_rows, being_made);
+    }
+    for (uint j=0; j<nr_made_together; ++j)
+        store_finished_columns(being_made, made_together[j],
+                               &being_made.finished_by_pattern[j * NR_TOP_ROWS_PATTERNS]);
+}
+
+// Make next_columns_ by adding 1 or 2 points to columns_, then make these the
+// current columns
+void CountChains::add_point_pair(PointPair const& pair) {
+    uint max_new_liberties = 0;
+    for (auto const& point: pair.points) max_new_liberties += point.max_new_liberties;
+
+    // Release numbers that only differ in the digit of this pair are done
+    // together. Only the ones where that digit is 0 are in digit_0_numbers
+    uint const digit_weight = pair.release_digit_weight;
+    size_t const pair_stones_in_lower_rows = lower_rows_of(pair.stones);
+    std::vector<size_t> digit_0_numbers;
+    // The work is to go through all lower_rows with these release numbers.
+    // For each of the numbers how much work there is up to and including it
+    std::vector<size_t> work_end;
+    size_t total_work = 0;
+    for (size_t release_number = 0; release_number < released_together_.size(); ++release_number) {
+        if (digit_weight && release_number / digit_weight % 3) continue;
+        total_work += released_together_[release_number].end - released_together_[release_number].begin;
+        digit_0_numbers.emplace_back(release_number);
+        work_end.emplace_back(total_work);
+    }
+    std::unique_ptr<std::atomic<size_t>[]> work_left{new std::atomic<size_t>[digit_0_numbers.size()]};
+    for (size_t i=0; i<digit_0_numbers.size(); ++i)
+        work_left[i] = work_end[i] - (i ? work_end[i-1] : 0);
+
+    std::atomic<size_t> next_work{0};
+    size_t const LOWER_ROWS_AT_ONCE = 8;
+    workers_.run([&](uint thread_nr) {
+        auto& being_made = being_made_by_thread_[thread_nr];
+        being_made.nr_columns = 0;
+        being_made.min_shortfall = max_storable_shortfall_;
+        // Index in digit_0_numbers
+        size_t i = 0;
+        while (true) {
+            size_t work = next_work.fetch_add(LOWER_ROWS_AT_ONCE);
+            if (work >= total_work) break;
+            size_t thread_work_end = std::min(work + LOWER_ROWS_AT_ONCE, total_work);
+            while (work < thread_work_end) {
+                while (work >= work_end[i]) ++i;
+                size_t release_number = digit_0_numbers[i];
+                size_t work_begin = i ? work_end[i-1] : 0;
+                size_t same_number_end = std::min(thread_work_end, work_end[i]);
+                size_t nr_done = same_number_end - work;
+                for (; work < same_number_end; ++work) {
+                    size_t lower_rows = lower_rows_in_release_order_
+                        [released_together_[release_number].begin + (work-work_begin)];
+                    if (!(lower_rows & pair_stones_in_lower_rows))
+                        add_point_pair_to_lower_rows(pair, lower_rows, being_made);
+                }
+                if (work_left[i].fetch_sub(nr_done) == nr_done)
+                    // Nobody needs the current columns with these release
+                    // numbers anymore
+                    for (uint digit = 0; digit < (digit_weight ? 3 : 1); ++digit) {
+                        auto const& released = released_together_[release_number + digit * digit_weight];
+                        for (size_t j = released.begin; j < released.end; ++j)
+                            release_columns(columns_.by_lower_rows[lower_rows_in_release_order_[j]]);
+                    }
+            }
+        }
+        stop_filling_column_memory(being_made);
+    });
+
+    std::swap(columns_, next_columns_);
+    next_columns_.nr_if_many.clear();
+    reference_liberties_ += max_new_liberties;
+    nr_columns_ = 0;
+    min_shortfall_ = max_storable_shortfall_;
+    for (auto const& being_made: being_made_by_thread_) {
+        nr_columns_ += being_made.nr_columns;
+        min_shortfall_ = std::min(min_shortfall_, being_made.min_shortfall);
+    }
+}
+
+/* ========================================================================= */
+
+ALWAYS_INLINE
+__m128i CountChains::best_columns_with_stone(Pattern pattern, int row) const {
+    auto best_columns = _mm_load_si128(&drop_table_[pattern | static_cast<Pattern>(1) << row]);
+    // Does the stone connect a run above it to a run below it ?
+    if (row == 0 || row == height_-1 || (~pattern >> (row-1) & 5)) return best_columns;
+    // Then a column without the stone has one more chain, except if there is
+    // only 1 since that one covers everything
+    auto const one_chain = _mm_set_epi8(0,0,0,0,0,0,0,0,0,0,0,0,0,0,-1,0);
+    return _mm_or_si128(_mm_slli_si128(_mm_andnot_si128(one_chain, best_columns), 1),
+                        _mm_and_si128(best_columns, one_chain));
+}
+
+void CountChains::fill_drop_table() {
+    std::atomic<size_t> next_lower_rows{0};
+    size_t const LOWER_ROWS_AT_ONCE = 256;
+    workers_.run([&](uint) {
+        while (true) {
+            size_t lower_rows = next_lower_rows.fetch_add(LOWER_ROWS_AT_ONCE);
+            if (lower_rows >= nr_lower_rows()) break;
+            size_t end = std::min(lower_rows + LOWER_ROWS_AT_ONCE, nr_lower_rows());
+            for (; lower_rows < end; ++lower_rows) {
+                char const* column_address = columns_.by_lower_rows[lower_rows];
+                for (size_t top_rows = 0; top_rows < nr_top_rows_patterns(); ++top_rows) {
+                    Pattern pattern = lower_rows * NR_TOP_ROWS_PATTERNS + top_rows;
+                    if (!is_stored(pattern)) continue;
+                    // Index is the number of chains
+                    alignas(16) uint8_t closeness_to_best[DROP_TABLE_CHAIN_COUNTS] = {};
+                    size_t nr_pattern_columns = nr_columns(pattern);
+                    for (size_t i=0; i<nr_pattern_columns; ++i, column_address += column_bytes_) {
+                        auto column = load_column(column_address);
+                        uint nr_chains = nr_chains_of(column);
+                        uint less_than_best = shortfall(column) - min_shortfall_;
+                        if (!nr_chains || less_than_best >= CLOSENESS_OF_BEST) continue;
+                        // The joins may be missing in the covered column
+                        if (nr_chains > 1)
+                            nr_chains += __builtin_popcount(joins(column));
+                        if (nr_chains < DROP_TABLE_CHAIN_COUNTS && closeness_to_best[nr_chains] < CLOSENESS_OF_BEST - less_than_best)
+                            closeness_to_best[nr_chains] = CLOSENESS_OF_BEST - less_than_best;
+                    }
+                    auto best_columns = _mm_load_si128(reinterpret_cast<__m128i const*>(closeness_to_best));
+                    _mm_store_si128(&drop_table_[pattern], best_columns);
+                    _mm_store_si128(&drop_table_[upside_down(pattern)], best_columns);
+                }
+            }
+        }
+    });
+
+    // Pass on the best columns of patterns with one more stone, row by row. The
+    // top rows are done together for a part of the table that fits in the cache
+    int const nr_cached_rows = std::min<int>(height_, DROP_TABLE_ROWS_IN_CACHE);
+    size_t const PATTERNS_AT_ONCE = static_cast<size_t>(1) << nr_cached_rows;
+    std::atomic<size_t> next_pattern{0};
+    auto include_columns_with_stone = [&](Pattern pattern, int row) {
+        _mm_store_si128(&drop_table_[pattern],
+                        _mm_max_epu8(_mm_load_si128(&drop_table_[pattern]), best_columns_with_stone(pattern, row)));
+    };
+    workers_.run([&](uint) {
+        while (true) {
+            size_t first_pattern = next_pattern.fetch_add(PATTERNS_AT_ONCE);
+            if (first_pattern >= nr_patterns_) break;
+            for (int row = 0; row < nr_cached_rows; ++row) {
+                size_t stone = static_cast<size_t>(1) << row;
+                // Skip patterns that already have the stone
+                for (size_t without_stone = first_pattern; without_stone < first_pattern+PATTERNS_AT_ONCE; without_stone += 2*stone)
+                    for (size_t pattern = without_stone; pattern < without_stone+stone; ++pattern)
+                        include_columns_with_stone(pattern, row);
+            }
+        }
+    });
+    for (int row = nr_cached_rows; row < height_; ++row) {
+        next_pattern = 0;
+        workers_.run([&](uint) {
+            while (true) {
+                size_t first_pattern = next_pattern.fetch_add(PATTERNS_AT_ONCE);
+                if (first_pattern >= nr_patterns_) break;
+                if (first_pattern >> row & 1) continue;
+                for (size_t pattern = first_pattern; pattern < first_pattern+PATTERNS_AT_ONCE; ++pattern)
+                    include_columns_with_stone(pattern, row);
+            }
+        });
+    }
+}
+
+void CountChains::drop_covered_by_more_stones(bool board_column_done) {
+    std::atomic<size_t> next_index{0};
+    size_t const LOWER_ROWS_AT_ONCE = 32;
+    // A group that starts after the second board column can be moved to the left
+    bool const drop_empty_board = board_column_done && width_ >= 2;
+    // From now on the best column is the reference and has shortfall 0
+    int const best_liberties = reference_liberties_ - min_shortfall_;
+    PackedColumn const packed_min_shortfall = pack(0, 0, 0, min_shortfall_);
+    workers_.run([&](uint thread_nr) {
+        auto& being_made = being_made_by_thread_[thread_nr];
+        being_made.nr_columns = 0;
+        being_made.maximum = -1;
+        being_made.signature = 0;
+        auto& finished_columns = being_made.finished;
+        while (true) {
+            // Index in lower_rows_in_release_order_
+            size_t index = next_index.fetch_add(LOWER_ROWS_AT_ONCE);
+            if (index >= nr_lower_rows()) break;
+            size_t end = std::min(index + LOWER_ROWS_AT_ONCE, nr_lower_rows());
+            for (; index<end; ++index) {
+                size_t lower_rows = lower_rows_in_release_order_[index];
+                char const* column_address = columns_.by_lower_rows[lower_rows];
+                finished_columns.clear();
+                for (size_t top_rows = 0; top_rows < nr_top_rows_patterns(); ++top_rows) {
+                    Pattern pattern = lower_rows * NR_TOP_ROWS_PATTERNS + top_rows;
+                    size_t begin = finished_columns.size();
+                    size_t nr_old_columns = nr_columns(pattern);
+                    if (nr_old_columns) {
+                        auto best_columns = _mm_setzero_si128();
+                        for (Pattern empty_rows = all_rows_ & ~pattern; empty_rows; empty_rows &= empty_rows-1)
+                            best_columns = _mm_max_epu8(best_columns, best_columns_with_stone(pattern, __builtin_ctz(empty_rows)));
+                        // Index is the number of chains
+                        alignas(16) uint8_t closeness_to_best[DROP_TABLE_CHAIN_COUNTS];
+                        _mm_store_si128(reinterpret_cast<__m128i *>(closeness_to_best), best_columns);
+                        // Less chains is also good
+                        for (int nr_chains = 1; nr_chains < DROP_TABLE_CHAIN_COUNTS; ++nr_chains)
+                            closeness_to_best[nr_chains] = std::max(closeness_to_best[nr_chains], closeness_to_best[nr_chains-1]);
+                        for (size_t i=0; i<nr_old_columns; ++i, column_address += column_bytes_) {
+                            auto column = load_column(column_address);
+                            uint nr_chains = nr_chains_of(column);
+                            if (nr_chains) {
+                                uint closeness = closeness_to_best[std::min<uint>(nr_chains, DROP_TABLE_CHAIN_COUNTS-1)];
+                                if (closeness && CLOSENESS_OF_BEST - closeness + nr_open_points(column) <= shortfall(column) - min_shortfall_)
+                                    continue;
+                            } else if (drop_empty_board) continue;
+                            finished_columns.emplace_back(column - packed_min_shortfall);
+                        }
+                        if (board_column_done)
+                            for (size_t i=begin; i<finished_columns.size(); ++i) {
+                                auto column = finished_columns[i];
+                                if (nr_chains_of(column) == 1)
+                                    being_made.maximum = std::max(being_made.maximum, best_liberties - static_cast<int>(shortfall(column)));
+                                uint64_t hash = column;
+                                hash = (hash ^ hash >> 32) * UINT64_C(0x9E3779B97F4A7C15);
+                                hash = (hash ^ hash >> 29 ^ pattern) * UINT64_C(0xBF58476D1CE4E5B9);
+                                hash = (hash ^ hash >> 32) * UINT64_C(0x94D049BB133111EB);
+                                being_made.signature += hash ^ hash >> 31;
+                            }
+                    }
+                    being_made.finished_by_pattern[top_rows] = {begin, finished_columns.size()};
+                }
+                store_finished_columns(being_made, lower_rows, &being_made.finished_by_pattern[0]);
+                release_columns(columns_.by_lower_rows[lower_rows]);
+            }
+        }
+        stop_filling_column_memory(being_made);
+    });
+
+    std::swap(columns_, next_columns_);
+    next_columns_.nr_if_many.clear();
+    reference_liberties_ = best_liberties;
+    min_shortfall_ = 0;
+    nr_columns_ = 0;
+    maximum_ = -1;
+    signature_ = 0;
+    for (auto const& being_made: being_made_by_thread_) {
+        nr_columns_ += being_made.nr_columns;
+        maximum_ = std::max(maximum_, being_made.maximum);
+        signature_ += being_made.signature;
+    }
+}
+
+void CountChains::add_board_column() try {
+    ++width_;
+    nr_points_done_ = 0;
+    for (auto const& pair: point_pairs_) {
+        add_point_pair(pair);
+        fill_drop_table();
+        nr_points_done_ += pair.points.size();
+        drop_covered_by_more_stones(nr_points_done_ == height_);
+    }
+} catch(std::bad_alloc const&) {
+    throw std::runtime_error("Not enough memory at " + board_position());
+}
+
+/* ========================================================================= */
+
 class je_malloc_stats {
   public:
     uint length;
@@ -5181,3 +6470,134 @@ compile_time(...)
   PPCODE:
     PERL_UNUSED_VAR(items);
     mPUSHp(compile_time, strlen(compile_time));
+
+MODULE = Go::CountLiberties		PACKAGE = Go::CountLiberties::CountChains
+
+# Methods that have the same name as a method of Go::CountLiberties do the same
+# thing. Here a class is a pattern and an entry is a column
+
+SV *
+new(char *class_name, int height, unsigned int nr_threads = 1, bool save_thread = true)
+  PREINIT:
+    CountChains* counter;
+  CODE:
+    try {
+        counter = new CountChains(height, nr_threads, save_thread);
+    } catch(std::bad_alloc const&) {
+        croak("new: Not enough memory for height %d", height);
+    } catch(std::exception &e) {
+        croak("new: %s", e.what());
+    } catch(...) {
+        croak("Unknown exception");
+    }
+    RETVAL = newSV(0);
+    sv_setref_pv(RETVAL, class_name, counter);
+  OUTPUT:
+    RETVAL
+
+void
+CountChains::DESTROY()
+
+void
+CountChains::clear()
+
+void
+CountChains::add_board_column()
+  CODE:
+    try {
+        THIS->add_board_column();
+    } catch(std::exception &e) {
+        croak("add_board_column: %s", e.what());
+    } catch(...) {
+        croak("Unknown exception");
+    }
+
+unsigned int
+CountChains::height()
+
+unsigned int
+CountChains::width()
+
+UV
+CountChains::nr_classes()
+  CODE:
+    RETVAL = THIS->nr_patterns();
+  OUTPUT:
+    RETVAL
+
+bool
+CountChains::valid_class(UV pattern)
+  CODE:
+    if (pattern >= THIS->nr_patterns()) croak("pattern too large");
+    RETVAL = THIS->is_stored(pattern);
+  OUTPUT:
+    RETVAL
+
+UV
+CountChains::nr_entries(UV pattern=0)
+  CODE:
+    if (items > 1) {
+        if (pattern >= THIS->nr_patterns()) croak("pattern too large");
+        RETVAL = THIS->nr_columns(pattern);
+    } else
+        RETVAL = THIS->nr_columns();
+  OUTPUT:
+    RETVAL
+
+bool
+CountChains::no_entries()
+  CODE:
+    RETVAL = THIS->nr_columns() == 0;
+  OUTPUT:
+    RETVAL
+
+SV*
+CountChains::raw_class_bits(UV pattern)
+  CODE:
+    if (pattern >= THIS->nr_patterns()) croak("pattern too large");
+    STRLEN nr_bytes = THIS->nr_columns(pattern) * THIS->bytes_per_column();
+    RETVAL = newSV(nr_bytes+1);
+    SvPOK_on(RETVAL);
+    SvCUR_set(RETVAL, nr_bytes);
+    THIS->copy_columns(SvPVX(RETVAL), pattern);
+    SvPVX(RETVAL)[nr_bytes] = 0;
+  OUTPUT:
+    RETVAL
+
+bool
+CountChains::no_solution()
+  CODE:
+    RETVAL = !THIS->has_maximum();
+  OUTPUT:
+    RETVAL
+
+int
+CountChains::maximum()
+
+UV
+CountChains::signature()
+
+static UV
+CountChains::max_height()
+  CODE:
+    PERL_UNUSED_VAR(CLASS);
+    RETVAL = CountChains::max_height();
+  OUTPUT:
+    RETVAL
+
+static NV
+CountChains::expected_memory(int height)
+  CODE:
+    PERL_UNUSED_VAR(CLASS);
+    RETVAL = CountChains::expected_memory(height);
+  OUTPUT:
+    RETVAL
+
+# The most memory (in bytes) the process has used so far
+UV
+get_memory(...)
+  CODE:
+    PERL_UNUSED_VAR(items);
+    RETVAL = CountChains::peak_memory();
+  OUTPUT:
+    RETVAL

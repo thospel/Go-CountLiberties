@@ -2,6 +2,7 @@ TYPEMAP
 std::string	T_STD_STRING
 StringSet*	T_PTROBJ_STRINGSET
 CountLiberties*	T_PTROBJ_COUNT_LIBERTIES
+CountChains*	T_PTROBJ_COUNT_CHAINS
 
 INPUT
 T_STD_STRING
@@ -10,6 +11,10 @@ T_PTROBJ_STRINGSET
         $var = C_STRINGSET($arg, \"$var\");
 T_PTROBJ_COUNT_LIBERTIES
         $var = C_COUNT_LIBERTIES($arg, \"$var\");
+T_PTROBJ_COUNT_CHAINS
+        if (!SvROK($arg) || !sv_derived_from($arg, \"Go::CountLiberties::CountChains\"))
+            croak(\"$var is not a Go::CountLiberties::CountChains reference\");
+        $var = INT2PTR(CountChains*, SvIV(SvRV($arg)));
 
 OUTPUT
 T_STD_STRING

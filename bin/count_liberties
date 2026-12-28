@@ -27,6 +27,7 @@ BEGIN {
 use Time::HiRes qw(time);
 use Getopt::Long 2.24 qw(:config bundling);
 use Sys::Hostname;
+use List::Util qw(max);
 
 use Data::Dumper;
 $Data::Dumper::Indent = 1;
@@ -63,6 +64,49 @@ sub lower_bound {
     return $n >= 3 ? 2 : $n-1 if $m == 1;
 
     die "Bad call";
+}
+
+# Stop or warn if a maximum is not the lower bound. $source says where the
+# maximum comes from if it was not calculated for exactly this board
+sub compare_with_lower_bound {
+    my ($maximum, $width, $height, $single_group, $source) = @_;
+
+    my $expect = lower_bound($width, $height);
+    $source = defined $source ? " ($source)" : "";
+    # The lower bound is reached by an actual group, so a smaller maximum is a
+    # program error. A larger maximum would show that the hypothesis that the
+    # lower bound is exact is wrong.
+    die sprintf("PROGRAM ERROR: Expected at least %d, got %d for board %dx%d%s\n",
+                $expect, $maximum, $width, $height, $source) if
+                    $maximum < $expect;
+    return if $maximum == $expect;
+    # If only the number of chains is known a larger maximum may not belong to a
+    # single group
+    die sprintf("NOT PROVEN: Height %d, width %d gives %d liberties instead of %d%s, but --count_chains can count liberties of stones that are not one group\n",
+                $height, $width, $maximum, $expect, $source) if !$single_group;
+    warn sprintf("HYPOTHESIS FAIL: Expected %d, got %d for board %dx%d%s\n",
+                 $expect, $maximum, $width, $height, $source);
+}
+
+# Compare the general rule with the lower bound for all widths above $width.
+# $maximum is the maximum for $width and @$steps is by how much the maximum goes
+# up for each next width. After the last step the first one follows again
+sub compare_rule_with_lower_bound {
+    my ($maximum, $width, $height, $single_group, $steps) = @_;
+
+    # From this width on the lower bound goes up by a fixed amount for every 3
+    # columns
+    my $regular_width = max($width, $height, 4);
+    # The rule goes up by a fixed amount for every @$steps columns. So 3 * @$steps
+    # columns further the difference between rule and lower bound has changed by
+    # a fixed amount. If there is no difference at $regular_width and at the next
+    # 3 * @$steps widths that amount is 0 and there never will be a difference
+    my $last_width = $regular_width + 3 * @$steps;
+    for my $i (0 .. $last_width - $width - 1) {
+        $maximum += $steps->[$i % @$steps];
+        compare_with_lower_bound($maximum, $width+$i+1, $height, $single_group,
+                                 "from the general rule");
+    }
 }
 
 sub nr_liberties {
@@ -126,6 +170,22 @@ sub host_info {
     return \%info;
 }
 
+# Warn if a run probably needs more memory than there is
+sub warn_if_too_little_memory {
+    my ($expected_memory) = @_;
+
+    open(my $fh, "<", "/proc/meminfo") || return;
+    local $_;
+    local $/ = "\n";
+    while (<$fh>) {
+        my ($available_kib) = /^MemAvailable:\s*(\d+)\s+kB\s*$/ or next;
+        warn sprintf("Warning: this height probably needs about %.1f GiB of memory but only %.1f GiB is available\n",
+                     $expected_memory / 2**30, $available_kib / 2**20) if
+                         $expected_memory > $available_kib * 1024;
+        last;
+    }
+}
+
 my @args = @ARGV;
 die "Could not parse your command line. Try $0 -h\n" unless
     GetOptions("blib!"		=> \my $blib,
@@ -143,6 +203,7 @@ die "Could not parse your command line. Try $0 -h\n" unless
                "sizes!"		=> \my $show_sizes,
                "paranoid=s"	=> \my $paranoid_file,
                "solution!"	=> \my $solution,
+               "count_chains!"	=> \my $count_chains,
                "map_load_factor=f"	=> \my $map_load_factor,
                "topology_load_factor=f"	=> \my $topology_load_factor,
                "generalize!"	=> \$generalize,
@@ -179,6 +240,26 @@ if (defined $topology_load_factor) {
     die "topology_load_factor must be in ]0, 1[\n" if
         $topology_load_factor <= 0 || $topology_load_factor >= 1;
 }
+
+if ($count_chains) {
+    die "--solution is not supported yet together with --count_chains\n" if
+        $solution;
+    my %unsupported = (
+        stats			=> $show_stats,
+        dump			=> $dump,
+        debug_max_size		=> $show_max_size,
+        debug_history		=> $debug_history,
+        history_bits		=> defined $history_bits,
+        map_load_factor		=> defined $map_load_factor,
+        topology_load_factor	=> defined $topology_load_factor,
+    );
+    for my $option (sort keys %unsupported) {
+        die "--$option can not be used together with --count_chains\n" if
+            $unsupported{$option};
+    }
+}
+my $counter_class = $count_chains ?
+    "Go::CountLiberties::CountChains" : "Go::CountLiberties";
 
 if ($restart) {
     die "Please do not give an explicit --restart\n";
@@ -360,12 +441,13 @@ if (defined $html) {
       <tr class='cpus'><th>Logical CPUs</th><td>$host_info->{Cpus}</td></tr>";
     }
     my $rev_id = Go::CountLiberties->parent_revision;
-    my $max_height = Go::CountLiberties->max_height;
+    my $max_height = $counter_class->max_height;
     print $fh_html "
       <tr class='threads'><th>Threads</th><td>$nr_threads</td></tr>
       <tr class='commit_id'><th>Commit id</th><td>$rev_id</td></tr>
-      <tr class='max_height'><th>MAX_SIZE</th><td>$max_height</td></tr>
-      <tr class='history_bits'><th>History</th><td>$history_bits bits</td></tr>";
+      <tr class='max_height'><th>MAX_SIZE</th><td>$max_height</td></tr>";
+    print $fh_html "
+      <tr class='history_bits'><th>History</th><td>$history_bits bits</td></tr>" if !$count_chains;
     print $fh_html "
     </table>
 ";
@@ -383,7 +465,7 @@ printf("%s revision %s, parent %s\n",
        Go::CountLiberties->current_revision, Go::CountLiberties->parent_revision) if !$quiet;
 for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                 @ARGV == 1 ? $ARGV[0] :
-                1..Go::CountLiberties->max_height) {
+                1..$counter_class->max_height) {
     printf("Height = %2d, %dx%d will be in [%d, %d], %d thread%s\n",
            $height, $height, $height,
            lower_bound($height, $height), int(2*($height*$height+1)/3),
@@ -395,7 +477,8 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                lower_bound($height, $height), int(2*($height*$height+1)/3));
     }
 
-    my $counter = Go::CountLiberties->new($height, $nr_threads, $save_thread);
+    warn_if_too_little_memory($counter_class->expected_memory($height)) if $count_chains;
+    my $counter = $counter_class->new($height, $nr_threads, $save_thread);
     $counter->map_load_factor($map_load_factor) if
         defined $map_load_factor;
     $counter->topology_load_factor($topology_load_factor) if
@@ -434,7 +517,7 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
 
         # print Dumper($best_filter[-1]);
 
-        $counter->target_width($target_width);
+        $counter->target_width($target_width) if !$count_chains;
         my (@try_filter, @maximum_column, @good_filter);
         # my $unknown = -1;
         my $unknown = 0;
@@ -456,7 +539,7 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
             printf("Going for %dx%d, already know %d bits%s\n",
                    $target_width, $height, $target_width*$height-$need,
                    $need ? sprintf(", still need %d bit%s", $need, $need == 1 ? "" : "s") : "") if $sweep != 0 && !$quiet;
-        } else {
+        } elsif (!$count_chains) {
             for my $f (@{$best_filter[-1]}) {
                 my ($x0, $y0, $bit) = @$f;
                 $counter->filter($x0, $y0, $bit);
@@ -511,7 +594,8 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                 last if $x > $target_width && $sweep;
                 my $sub_start = time;
                 my $user_sub_start = times;
-                for my $y (1..$height) {
+                $counter->add_board_column if $count_chains;
+                for my $y ($count_chains ? () : (1..$height)) {
                     if ($x > $target_width) {
                         $counter->run_round($x - 1, $y - 1);
                     } else {
@@ -566,14 +650,7 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                 if ($sweep == 0) {
                     my $max = $counter->maximum;
                     push @max, $max;
-                    my $expect = lower_bound($x, $height);
-                    # The lower bound is reached by an actual group, so a smaller
-                    # maximum is a program error. A larger maximum would show that
-                    # the hypothesis that the lower bound is exact is wrong.
-                    die sprintf("PROGRAM ERROR: Expected at least %d, got %d for board %dx%d\n",
-                           $expect, $max, $x, $height) if $max < $expect;
-                    warn sprintf("HYPOTHESIS FAIL: Expected %d, got %d for board %dx%d\n",
-                           $expect, $max, $x, $height) if $max > $expect;
+                    compare_with_lower_bound($max, $x, $height, !$count_chains);
                 }
 
                 if ($solution) {
@@ -706,6 +783,10 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                             unshift @period, $p;
                             --$x0;
                         }
+                        # @period starts with the step from width $x0 to $x0+1,
+                        # @steps with the step from $x to $x+1
+                        my @steps = map $period[($x-$x0+$_) % @period], 0..$#period;
+                        compare_rule_with_lower_bound($max[$x-1], $x, $height, !$count_chains, \@steps);
                         my $time_period = time - $start;
                         my $user_time_period = times - $user_start;
                         printf("  General rule for width >= %d: %d [%s] (%d * %.1fs user, %.1fs real)\n",
@@ -742,7 +823,7 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                 } elsif ($x >= $target_width) {
                     my $period = time - $start;
                     my $user_period = times - $user_start;
-                    my $need = $counter->record_need;
+                    my $need = $count_chains ? 0 : $counter->record_need;
                     printf("  %2dx%2d: %d (%d * %.1fs user, %.1fs real)%s\n",
                            $x, $height, $counter->maximum, $nr_threads,
                            $user_period/$nr_threads, $period,
@@ -771,7 +852,7 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                 next;
             }
             $counter->clear;
-            $counter->strict($strict = 0);
+            $counter->strict($strict = 0) if !$count_chains;
             ++$sweep;
             $history_bits || last;
         }
@@ -895,6 +976,7 @@ count_liberties - Calculate the maximum number of liberties one group on a go bo
 
   count_liberties --blib <other_options>
   count_liberties [--solution] [--quiet] [[<min_n>] <max_n>]
+  count_liberties [--count_chains] <other_options>
   count_liberties [--save_thread] [-t <threads>] [--threads <threads>] <other_options>
   count_liberties [--tcmalloc] [--jemalloc] [--llmalloc] [--libcmalloc] [--hugepages [mount_point]] <other_options>
   count_liberties [--map_load_factor <float>] [--topology_load_factor <float>]  <other_options>
@@ -928,6 +1010,16 @@ After working out the maximum number of liberties for a given board height also 
 This is done by following back a trail of breadcrumbs from the final column to the initial one. However during the forward calculation the old states repeatedly get dropped to save memory. So instead the forward run is repeated again and again using more and more constraints from previous runs to zoom in on an actual solution. If such a run does not reach the known maximum it is done once more while keeping columns that are only equally good as others, which is slower but can not lose the maximum. Once a solution for a given width is found it is cut on each column and checked if that happens to give a valid solution for a smaller board width. If so that is also printed as an "extra" solution. The program then doesn't have to bother to work out a solution for that board width since we already got one for free. The whole process is repeated until for all widths not larger than the height an example has been generated.
 
 Which solution will be found is not deterministic if there is more than one thread.
+
+=item X<count_chains>--count_chains
+
+Use a method that only remembers how many separate chains of stones the last known points contain instead of which stones are connected. This gives the same results but is a lot faster and uses a lot less memory. It works for board heights up to C<31>, if you have enough memory and patience. A warning is given if the program probably needs more memory than is available.
+
+In principle this method could combine stones that can never become one group and give a number that is too high, but never one that is too low. So the result is proven if there is a group with that number of liberties, which is the case if it is equal to the lower bound that the program knows for each board size. If the number is higher the program stops with the message C<NOT PROVEN> and the height and width where it happened. The general rule is compared with the lower bound for all widths, also those that were not calculated.
+
+The memory in the output lines is the most memory the program really used up to that point (without this option it is the size of the address space).
+
+This option can not be combined with L<--solution|/solution> yet. It also can not be combined with C<--stats>, C<--dump>, C<--debug_max_size>, C<--debug_history>, C<--history_bits>, C<--map_load_factor> and C<--topology_load_factor>.
 
 =item X<quiet>--quiet
 
