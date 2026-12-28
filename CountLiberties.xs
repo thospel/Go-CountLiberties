@@ -37,11 +37,8 @@
 #include "perl.h"
 #include "XSUB.h"
 
-#define NEED_newRV_noinc_GLOBAL
+#define NEED_warner
 #include "ppport.h"
-#define NEED_sv_2pv_flags_GLOBAL
-#define NEED_vnewSVpvf_GLOBAL
-#define NEED_warner_GLOBAL
 
 #undef seed
 
@@ -5912,7 +5909,7 @@ void
 CountLiberties::keys()
   PPCODE:
     uint nr = THIS->nr_entries();
-    if (GIMME_V == G_ARRAY) {
+    if (GIMME_V == G_LIST) {
         uint height = THIS->height();
         EXTEND(SP, nr);
         for (auto const& entries: *THIS) {
@@ -5937,7 +5934,7 @@ CountLiberties::values()
   PPCODE:
     try {
         uint nr = THIS->nr_entries();
-        if (GIMME_V == G_ARRAY) {
+        if (GIMME_V == G_LIST) {
             uint offset = THIS->_offset();
             EXTEND(SP, nr);
             for (auto const& entries: *THIS) {
@@ -5961,7 +5958,7 @@ CountLiberties::entries(bool extended = 0)
   PPCODE:
     try {
         uint nr = THIS->nr_entries();
-        if (GIMME_V == G_ARRAY) {
+        if (GIMME_V == G_LIST) {
             uint height = THIS->height();
             uint offset = THIS->_offset();
             EXTEND(SP, nr);
@@ -6011,7 +6008,7 @@ CountLiberties::key_values()
   PPCODE:
     try {
         uint nr = THIS->nr_entries();
-        if (GIMME_V == G_ARRAY) {
+        if (GIMME_V == G_LIST) {
             uint height = THIS->height();
             uint offset = THIS->_offset();
             EXTEND(SP, nr*2);
@@ -6114,7 +6111,7 @@ void
 CountLiberties::records()
   PPCODE:
     uint nr = THIS->record_size();
-    if (GIMME_V == G_ARRAY) {
+    if (GIMME_V == G_LIST) {
         EXTEND(SP, nr);
         int pos = 0;
         for (auto const& coord: THIS->records()) {
@@ -6149,7 +6146,7 @@ CountLiberties::record_last_column(int index)
   PPCODE:
     int y0[CountLiberties::EXPANDED_SIZE];
     uint nr = THIS->record_last_column(index, y0);
-    if (GIMME_V == G_ARRAY) {
+    if (GIMME_V == G_LIST) {
         EXTEND(SP, nr);
         for (uint i=0; i<nr; ++i)
             mPUSHi(y0[i]);
