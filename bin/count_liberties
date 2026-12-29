@@ -190,24 +190,10 @@ sub checked_shape {
     return \@shape;
 }
 
-# If the columns of the last added board column were not calculated: why its
-# maximum is known. $maximums has the maximum for width 1, 2, ...
-sub repeat_reason {
-    my ($counter, $maximums) = @_;
-
-    my $repeated_width = $counter->repeated_width || return undef;
-    return sprintf("not calculated, repeats width %d with %d more liberties",
-                   $repeated_width, $maximums->[-1] - $maximums->[$repeated_width-1]);
-}
-
 # Print the line with the results of the last added board column
 sub print_width {
-    my ($counter, $width, $period, $nr_entries, $signature, $repeat_reason) = @_;
+    my ($counter, $width, $period, $nr_entries, $signature) = @_;
 
-    if (defined $repeat_reason) {
-        printf(" width %2d:%4d (%s)\n", $width, $counter->maximum, $repeat_reason);
-        return;
-    }
     printf(" width %2d:%4d (%6.1f s,%10d columns, %016X sig,%9d KiB)\n",
            $width, $counter->maximum, $period, $nr_entries,
            $signature, $counter->get_memory/1024);
@@ -251,10 +237,10 @@ sub find_boards_thoroughly {
         for my $width (1..$max_width) {
             my $start = time;
             $counter->add_board_column;
-            push @new_maximums, $counter->maximum;
             print_width($counter, $width, time - $start, $counter->nr_entries,
-                        $counter->signature,
-                        repeat_reason($counter, \@new_maximums)) if !$quiet;
+                        $counter->signature) if
+                            !$quiet && !$counter->repeated_width;
+            push @new_maximums, $counter->maximum;
         }
         my $needed = 1 + max(map $new_maximums[$_-1] - $maximums->[$_-1], @$widths);
         last if $needed <= $extra_liberties;
@@ -928,13 +914,11 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                 my $user_period = times - $user_sub_start;
                 my $mem = $counter->get_memory;
                 my $nr_entries = @nr_entries ? $nr_entries[-1] : $counter->nr_entries;
-                my $repeat_reason = $count_chains ? repeat_reason($counter, \@max) : undef;
-                print_width($counter, $x, $period, $nr_entries, $signature, $repeat_reason) if !$quiet;
-                if ($fh_html && defined $repeat_reason) {
-                    printf($fh_html "
-      <tr><td>%d</td><td>%d</td><td colspan='4'>%s</td></tr>",
-                           $x, $counter->maximum, $repeat_reason);
-                } elsif ($fh_html) {
+                # Nothing to show for a width that follows from a repeat
+                my $is_calculated = !$count_chains || !$counter->repeated_width;
+                print_width($counter, $x, $period, $nr_entries, $signature) if
+                    !$quiet && $is_calculated;
+                if ($fh_html && $is_calculated) {
                     printf($fh_html "
       <tr><td>%d</td><td>%d</td><td>%.1f</td><td>%d</td><td class='signature'>%016X</td><td>%d</td></tr>",
                        $x, $counter->maximum, $period, $nr_entries, $signature, $mem/1024);
@@ -1250,9 +1234,7 @@ Together with L<--count_chains|/count_chains> this works in a different way, see
 
 Only used for the combination of L<--count_chains|/count_chains> and L<--solution|/solution>. In that case the program saves part of the columns while calculating the maximums. After that it goes back from the right edge of the board to the left, for all board widths at the same time, and calculates the columns that were not saved again. This takes at most about as long as calculating the maximums. Each time it has gone back through one board column it prints a line with the width that is left, how long that took, how many columns it is following (the ones that can still become a solution) and the memory.
 
-For most heights the complete column set repeats well before the square board. If at least one more repeat fits on the board the program calculates that, checks that the columns are the same again and saves all of them. These are then used for all larger widths, both for the maximums and while going back. The lines for these widths have no time, number of columns and signature, but say which calculated width they repeat and how many liberties are added:
-
- width 16: 192 (not calculated, repeats width 13 with 37 more liberties)
+For most heights the complete column set repeats well before the square board. If at least one more repeat fits on the board the program calculates that, checks that the columns are the same again and saves all of them. These are then used for all larger widths, both for the maximums and while going back. No line is printed for these widths since they are not calculated.
 
 The columns are saved in a file in the current directory, or in the directory given by this option. If the directory is an empty string (C<--solution_directory "">) they are kept in memory. The file is compressed if the program was compiled with zstd. Its name is removed immediately after creating it, so you will not see the file and it is always gone when the program stops, however that happens. The program tells how many bytes it needed, and how long the threads on average waited for reading and writing the file.
 
