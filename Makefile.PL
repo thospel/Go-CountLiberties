@@ -5,6 +5,7 @@ use strict;
 use warnings;
 use Getopt::Long;
 use File::Copy qw(copy);
+use File::Temp qw(tempdir);
 use ExtUtils::MakeMaker;
 
 our $VERSION = '1.001';
@@ -63,6 +64,11 @@ for my $path (split ":", $ENV{PATH}) {
 }
 $CC = "$ccache $CC" if $ccache;
 
+# Optional: compress the columns that are saved by --count_chains --solution
+my $has_zstd = can_link("-lzstd", "#include <zstd.h>\nint main() { return ZSTD_isError(ZSTD_compressBound(1)); }\n");
+print $has_zstd ? "Found zstd, saved columns will be compressed\n" :
+    "No zstd development files found, saved columns will not be compressed\n";
+
 WriteMakefile
     (NAME		=> 'Go::CountLiberties',
      VERSION_FROM	=> 'lib/Go/CountLiberties/Package.pm', # finds $VERSION
@@ -87,12 +93,13 @@ WriteMakefile
      LD			=> '$(CC)',
      # -C++ doesn't do anything, but we need -hiertype for C++ types with ::
      XSOPT		=> "-C++ -hiertype",
-     LIBS		=> ['-latomic'],
+     LIBS		=> [$has_zstd ? '-latomic -lzstd' : '-latomic'],
      INC		=> '-I include',
      depend		=> {
          '$(O_FILES)'	=> "include/ppport.h include/constants.hpp include/vector.hpp",
      },
-     DEFINE		=> $debug ? "-DDEBUG=1" : "-DNDEBUG=1",
+     DEFINE		=> ($debug ? "-DDEBUG=1" : "-DNDEBUG=1") .
+         ($has_zstd ? " -DHAVE_ZSTD=1" : ""),
      OBJECT		=> '$(O_FILES)',
      $^O eq "MSWin32" ? (
          PM_FILTER	=> '$(PERL) -p -e1',
@@ -180,6 +187,18 @@ BEGIN {
         }
         return $self->SUPER::constants(@_);
     }
+}
+
+# Check if a C++ program can be compiled and linked with the given library
+sub can_link {
+    my ($library, $program) = @_;
+
+    my $dir = tempdir(CLEANUP => 1);
+    open(my $fh, ">", "$dir/test.cpp") ||
+        die "Could not create '$dir/test.cpp': $!";
+    print($fh $program) || die "Error writing to '$dir/test.cpp': $!";
+    close($fh) || die "Error closing '$dir/test.cpp': $!";
+    return system("g++ $dir/test.cpp -o $dir/test $library 2>$dir/errors") == 0;
 }
 
 sub settings {
