@@ -4,14 +4,12 @@
 // column, front, waste, limit and budget are explained there.
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -60,6 +58,237 @@ struct Column {
     int  waste;
 };
 
+/* ========================================================================= */
+
+// Checks if a column can still reach the end of a later board column, the target,
+// without too much waste. See "Looking ahead" in README.md
+class LookAhead {
+  public:
+    enum Target { BETWEEN_COLUMNS, RIGHT_EDGE };
+    // Fewer strips drop more columns, but every extra row in a strip makes the
+    // tables 3 times bigger
+    static int const NR_STRIPS = 3;
+
+    // The target is the end of the last of nr_board_columns board columns
+    LookAhead(int height, int nr_board_columns, bool starts_at_left_edge, Target target,
+              int most_waste, int nr_strips = NR_STRIPS);
+    // Prepare for points in this board column (from 0)
+    void go_to(int board_column);
+    // Can this column, whose newest point is in this row, reach the target with
+    // at most this waste, including what it already has?
+    bool can_finish(Column const& column, int row, int waste) const;
+
+  private:
+    // For each pattern of a strip the highest room for every highest waste
+    typedef std::vector<int16_t> Rooms;
+    // The waste is not enough. Even the sum over all strips fits in an int16_t
+    static int const NO_ROOM = -4000;
+    // In a pattern each row is a digit in base 3. The top row is the lowest digit
+    enum Point { LIBERTY, OPEN, STONE, OUTSIDE_BOARD, UNKNOWN };
+
+    struct Strip {
+        int top_row, nr_rows;
+        // Index is the board column. The rooms at its start
+        std::vector<Rooms> at_start;
+        // The rooms in the current board column. Index is the number of rows of
+        // this strip that are done. After the last one the point below the strip
+        // is not yet done. Once it is the rooms are in at_start of the next one
+        std::vector<Rooms> after_rows;
+    };
+
+    Point point(size_t pattern, int row) const {
+        return static_cast<Point>(pattern / powers_[row] % 3);
+    }
+    size_t nr_patterns(Strip const& strip) const { return powers_[strip.nr_rows]; }
+    Rooms rooms_at_target(Strip const& strip, Target target) const;
+    Rooms before_row_below(Strip const& strip, Rooms const& rooms) const;
+    // The rooms before the point in this row of the strip is added
+    Rooms before_point(Strip const& strip, Rooms const& rooms, int row, bool is_first_board_column) const;
+    // Calls f(waste, new chains, new pattern) for each possible new point
+    template <class Function>
+    void add_point(Strip const& strip, size_t pattern, int row, bool is_first_board_column,
+                   Function const& f) const;
+    std::vector<Rooms> all_rows(Strip const& strip, Rooms const& at_end, bool is_first_board_column) const;
+
+    int const height_, nr_board_columns_;
+    bool const starts_at_left_edge_;
+    // Number of different values for the highest waste
+    int const nr_wastes_;
+    // Powers of 3
+    std::vector<size_t> powers_;
+    // Index has a bit per row. The sum of the powers of 3 for these rows
+    std::vector<uint32_t> powers_of_rows_;
+    std::vector<Strip> strips_;
+    int board_column_ = -1;
+};
+
+LookAhead::LookAhead(int height, int nr_board_columns, bool starts_at_left_edge, Target target,
+                     int most_waste, int nr_strips) :
+    height_{height},
+    nr_board_columns_{nr_board_columns},
+    starts_at_left_edge_{starts_at_left_edge},
+    nr_wastes_{most_waste + 1},
+    powers_(1, 1),
+    powers_of_rows_(1, 0)
+{
+    int const most_strip_rows = (height + nr_strips - 1) / nr_strips;
+    for (int row = 0; row < most_strip_rows; ++row) {
+        size_t const nr_combinations = powers_of_rows_.size();
+        for (size_t rows = 0; rows < nr_combinations; ++rows)
+            powers_of_rows_.push_back(powers_of_rows_[rows] + powers_[row]);
+        powers_.push_back(powers_[row] * 3);
+    }
+    for (int i = 0, top_row = 0; i < nr_strips; ++i) {
+        int nr_rows = (height - top_row) / (nr_strips - i);
+        strips_.push_back(Strip{top_row, nr_rows, std::vector<Rooms>(nr_board_columns + 1), std::vector<Rooms>()});
+        top_row += nr_rows;
+    }
+    for (auto& strip: strips_) {
+        strip.at_start[nr_board_columns] = rooms_at_target(strip, target);
+        for (int board_column = nr_board_columns - 1; board_column >= 0; --board_column)
+            strip.at_start[board_column] =
+                all_rows(strip, strip.at_start[board_column+1], starts_at_left_edge && board_column == 0)[0];
+    }
+}
+
+void LookAhead::go_to(int board_column) {
+    board_column_ = board_column;
+    for (auto& strip: strips_) {
+        std::vector<Rooms>().swap(strip.after_rows);
+        strip.after_rows = all_rows(strip, strip.at_start[board_column+1], starts_at_left_edge_ && board_column == 0);
+    }
+}
+
+auto LookAhead::rooms_at_target(Strip const& strip, Target target) const -> Rooms {
+    Rooms rooms(nr_patterns(strip) * nr_wastes_, NO_ROOM);
+    for (size_t pattern = 0; pattern < nr_patterns(strip); ++pattern) {
+        int edge_waste = 0, nr_runs = 0;
+        for (int row = 0; row < strip.nr_rows; ++row) {
+            Point here = point(pattern, row);
+            edge_waste += here == STONE ? 1 : here == OPEN ? 2 : 0;
+            nr_runs += here == STONE && (row == 0 || point(pattern, row - 1) != STONE);
+        }
+        // At the right edge there is 1 chain, which is counted in the top strip
+        int room = target == RIGHT_EDGE ? strip.top_row == 0 : nr_runs;
+        for (int waste = target == RIGHT_EDGE ? edge_waste : 0; waste < nr_wastes_; ++waste)
+            rooms[pattern * nr_wastes_ + waste] = room;
+    }
+    return rooms;
+}
+
+// The point below the strip can still make a liberty of an open point
+auto LookAhead::before_row_below(Strip const& strip, Rooms const& rooms) const -> Rooms {
+    Rooms before = rooms;
+    if (strip.top_row + strip.nr_rows == height_) return before;
+    int const last_row = strip.nr_rows - 1;
+    #pragma omp parallel for schedule(static)
+    for (size_t pattern = 0; pattern < nr_patterns(strip); ++pattern)
+        if (point(pattern, last_row) == OPEN) {
+            size_t with_liberty = pattern - powers_[last_row] * (OPEN - LIBERTY);
+            for (int waste = 0; waste < nr_wastes_; ++waste)
+                before[pattern * nr_wastes_ + waste] = std::max
+                    (rooms[pattern * nr_wastes_ + waste], rooms[with_liberty * nr_wastes_ + waste]);
+        }
+    return before;
+}
+
+// The same rules as Prover::add_point(), but the point above the strip is not
+// known and all stones between 2 stones may join
+template <class Function>
+inline void LookAhead::add_point(Strip const& strip, size_t pattern, int row, bool is_first_board_column,
+                                 Function const& f) const {
+    int const board_row = strip.top_row + row, last_board_row = height_ - 1;
+    Point const left  = is_first_board_column ? OUTSIDE_BOARD : point(pattern, row);
+    Point const above = row ? point(pattern, row - 1) : board_row ? UNKNOWN : OUTSIDE_BOARD;
+    size_t const with_liberty = pattern - point(pattern, row) * powers_[row];
+
+    if (!(board_row == 1 && above == STONE)) {
+        int waste = (left == STONE && above == STONE) + 2 * (left == OPEN);
+        if (left == STONE || above == STONE || above == UNKNOWN) f(waste, 0, with_liberty);
+        if (left != STONE && above != STONE) f(waste, 0, with_liberty + OPEN * powers_[row]);
+    }
+
+    if ((board_row == 0 || board_row == last_board_row) && left != OPEN) return;
+    if (board_row == last_board_row && above != STONE && above != UNKNOWN) return;
+    if (board_row == 1 && above == LIBERTY) return;
+    if (board_row == last_board_row - 1 && left != OUTSIDE_BOARD && row + 1 < strip.nr_rows &&
+        point(pattern, row + 1) == STONE) return;
+
+    int waste = (left == OUTSIDE_BOARD) + (board_row == 0) + (board_row == last_board_row) +
+        (left == LIBERTY) + (above == LIBERTY);
+    size_t with_stone = with_liberty + STONE * powers_[row];
+    if (above == OPEN) with_stone -= (OPEN - LIBERTY) * powers_[row-1];
+    if (left == STONE && (above == STONE || above == UNKNOWN)) {
+        f(waste, -1, with_stone);
+        // The loop is never better if the point above is not known
+        if (above == STONE) f(waste + 2, 0, with_stone);
+    } else
+        f(waste, left != STONE && above != STONE && above != UNKNOWN, with_stone);
+}
+
+auto LookAhead::before_point(Strip const& strip, Rooms const& rooms, int row, bool is_first_board_column) const -> Rooms {
+    Rooms before(rooms.size(), NO_ROOM);
+    #pragma omp parallel for schedule(static)
+    for (size_t pattern = 0; pattern < nr_patterns(strip); ++pattern) {
+        int16_t* highest = &before[pattern * nr_wastes_];
+        add_point(strip, pattern, row, is_first_board_column, [&](int point_waste, int new_chains, size_t new_pattern) {
+            int16_t const* after = &rooms[new_pattern * nr_wastes_];
+            for (int waste = point_waste; waste < nr_wastes_; ++waste)
+                if (after[waste - point_waste] != NO_ROOM)
+                    highest[waste] = std::max<int>(highest[waste], after[waste - point_waste] - new_chains);
+        });
+    }
+    return before;
+}
+
+auto LookAhead::all_rows(Strip const& strip, Rooms const& at_end, bool is_first_board_column) const -> std::vector<Rooms> {
+    std::vector<Rooms> after_rows(strip.nr_rows + 1);
+    after_rows[strip.nr_rows] = before_row_below(strip, at_end);
+    for (int row = strip.nr_rows - 1; row >= 0; --row)
+        after_rows[row] = before_point(strip, after_rows[row+1], row, is_first_board_column);
+    return after_rows;
+}
+
+inline bool LookAhead::can_finish(Column const& column, int row, int waste) const {
+    int const most_added = waste - column.waste;
+    if (most_added < 0) return false;
+
+    int const nr_strips = strips_.size();
+    int16_t const* rooms[sizeof(Rows) * CHAR_BIT];
+    int highest = 0;
+    for (int i = 0; i < nr_strips; ++i) {
+        Strip const& strip = strips_[i];
+        int nr_done = row + 1 - strip.top_row;
+        Rooms const& all_rooms =
+            nr_done > strip.nr_rows ? strip.at_start[board_column_+1] : strip.after_rows[std::max(nr_done, 0)];
+        Rows rows = (static_cast<Rows>(1) << strip.nr_rows) - 1;
+        size_t pattern =
+            STONE * powers_of_rows_[column.stones >> strip.top_row & rows] +
+            OPEN  * powers_of_rows_[column.open   >> strip.top_row & rows];
+        rooms[i] = &all_rooms[pattern * nr_wastes_];
+        highest += rooms[i][most_added];
+    }
+    // Not even if every strip could use all waste
+    if (highest < column.nr_chains) return false;
+    if (nr_strips == 1) return true;
+
+    // Divide the waste. The last strip can use all that is left
+    int16_t sums[2][sizeof(Rows) * CHAR_BIT * 2];
+    std::copy(rooms[0], rooms[0] + most_added + 1, sums[0]);
+    for (int i = 1; i < nr_strips - 1; ++i)
+        for (int added = 0; added <= most_added; ++added) {
+            int best = 2 * NO_ROOM;
+            for (int here = 0; here <= added; ++here) best = std::max(best, sums[(i-1) & 1][added - here] + rooms[i][here]);
+            sums[i & 1][added] = std::max<int>(best, NO_ROOM);
+        }
+    int16_t const* others = sums[(nr_strips-2) & 1];
+    for (int here = 0; here <= most_added; ++here)
+        if (others[most_added - here] + rooms[nr_strips-1][here] >= column.nr_chains) return true;
+    return false;
+}
+
+/* ========================================================================= */
+
 // Packed is an unsigned integer that is big enough for a Column
 template <class Packed>
 class Prover {
@@ -86,24 +315,16 @@ class Prover {
     void add_point(Column const& column, int row, bool is_first_board_column,
                    Function const& f) const;
 
-    // Numbers of a front, as one index
-    int numbers_index(Column const& column, int row) const;
-    // The edge of the board as the other side of a cut
-    int edge_index() const { return index(0, 0, 0, NO_NEWEST_POINT); }
-    // Lowest waste caused by putting two fronts with these numbers against each
-    // other
-    int lowest_cost(int left_index, int right_index) const;
+    // Waste caused by putting the fronts of two parts of a board against each
+    // other. The right part is turned by 180 degrees
+    int contact_cost(Column const& left, Column const& turned_right) const;
+    // The same for the edge of the board
+    static int edge_cost(Column const& column) {
+        return column.nr_chains == 1 ? count_rows(column.stones) + 2 * count_rows(column.open) : INFINITE;
+    }
 
   private:
     typedef std::vector<Packed> PackedColumns;
-    // The point that was added last, as far as it matters for the point below it
-    enum NewestPoint { OPEN, LIBERTY, STONE, NO_NEWEST_POINT, NR_NEWEST_POINTS };
-    struct LowestWaste {
-        int numbers_index;
-        int waste;
-    };
-    typedef std::vector<LowestWaste> LowestWastes;
-
     // Hash set that only keeps the lowest waste of equal fronts. A free place is
     // 0. That is never a real column: without stones and open points all points
     // are liberties of a finished group, which has a chain
@@ -162,9 +383,6 @@ class Prover {
         ThreadResults(int waste_bits) : fronts{waste_bits}, finished(NR_FINISHED_PARTS) {}
         FrontSet fronts;
         std::vector<PackedColumns> finished;
-        // For each row the lowest waste for each numbers_index
-        std::vector<std::vector<int>> lowest_wastes;
-        int board_waste = INFINITE;
         size_t nr_added = 0;
     };
 
@@ -186,28 +404,28 @@ class Prover {
     Packed upside_down(Packed packed) const;
     Rows upside_down_rows(Rows rows) const;
 
-    int index(int nr_stones, int nr_open, int nr_chains, NewestPoint newest) const {
-        return ((nr_stones * (height_+1) + nr_open) * (most_chains(height_)+1) + nr_chains) *
-            NR_NEWEST_POINTS + newest;
-    }
-    int nr_indices() const { return index(height_, height_, most_chains(height_), NO_NEWEST_POINT) + 1; }
-    void make_contact_costs();
-
-    // Add a board column to columns_. is_kept(packed, row) decides which of the
+    // Make all columns after one board column that can reach the target
+    void add_first_board_column(LookAhead const& look_ahead);
+    // Add a board column to columns_. is_kept(column, row) decides which of the
     // new columns stay
     template <class IsKept>
-    void add_board_column(bool is_first, bool wants_lowest_wastes, IsKept const& is_kept);
-    void add_first_board_column(std::vector<ThreadResults>& results,
-                                std::function<void(ThreadResults&, Packed, int)> const& note);
+    void add_board_column(IsKept const& is_kept);
     void erase_equal_fronts(PackedColumns& columns) const;
     void add_finished(FinishedColumns& finished, PackedColumns& columns) const;
-    void print_progress(char const* pass, int width) const;
+    void print_progress(char const* part, int width) const;
 
-    void run_first_pass();
-    bool run_second_pass();
-    // For each row the lowest waste that must still be added to a front with
-    // these numbers, for all widths together
-    std::vector<LowestWastes> remaining_wastes(int width) const;
+    void make_half_boards();
+    // The place in half_boards_ for this number of board columns
+    int half_board_index(int width) const;
+    // Is this the waste of a group that is looked for?
+    bool is_wanted(int waste) const { return finds_equal_ ? waste == budget_ : waste <= budget_; }
+    // Is there a wanted board made of these columns and half_width_ more board
+    // columns?
+    bool has_narrow_right_side(PackedColumns const& left_columns, LookAhead& look_ahead);
+    // The same for boards made of a left part, one more board column, and a right
+    // part. Gives one answer for each of the right parts
+    std::vector<bool> has_wide_right_sides(PackedColumns const& left_columns,
+                                           std::vector<PackedColumns> const& right_parts);
 
     int const height_;
     bool const finds_equal_, is_quiet_;
@@ -216,24 +434,16 @@ class Prover {
     int const waste_bits_, chains_shift_, open_shift_;
     double const start_ = seconds();
 
-    // Lowest cost of the horizontal contacts for the numbers of stones and open
-    // points of 2 fronts and the needed number of contacts between stones plus 2
-    std::vector<int16_t> contact_costs_;
-
     // Sorted. Of a column and its upside down version only the lowest is stored
     PackedColumns columns_;
     size_t nr_added_ = 0;
-    // Lowest waste of a board that ends after the last board column
-    int board_waste_ = INFINITE;
-    std::vector<LowestWastes> new_lowest_wastes_;
 
-    // Results of the first pass. Board column b (from 0) has the wastes in
-    // lowest_wastes_[b], and everything repeats every period_ board columns
-    std::vector<std::vector<LowestWastes>> lowest_wastes_;
+    // The number of board columns that is looked ahead
+    int const half_width_;
+    // Columns with at most limit_ waste after half_width_, half_width_ + 1, ...
+    // board columns. After the last one everything repeats every period_
+    std::vector<PackedColumns> half_boards_;
     int period_ = 0;
-    // Columns after start_width_ board columns
-    int const start_width_;
-    PackedColumns start_columns_;
 };
 
 template <class Packed>
@@ -247,11 +457,10 @@ Prover<Packed>::Prover(int height, bool finds_equal, bool is_quiet) :
     waste_bits_{bits_needed(budget_)},
     chains_shift_{waste_bits_ + 1},
     open_shift_{chains_shift_ + bits_needed(most_chains(height))},
-    start_width_{(height - 1) / 2}
+    half_width_{(height - 1) / 2}
 {
     if (nr_bits_needed(height, finds_equal) > int{sizeof(Packed) * CHAR_BIT})
         throw std::out_of_range("A column does not fit in the available bits");
-    make_contact_costs();
 }
 
 // From high to low bits: stones, open, nr_chains, is_joined, waste
@@ -371,76 +580,16 @@ inline void Prover<Packed>::add_point(Column const& column, int row, bool is_fir
 /* ========================================================================= */
 
 template <class Packed>
-int Prover<Packed>::numbers_index(Column const& column, int row) const {
-    Rows here = static_cast<Rows>(1) << row;
-    return index(count_rows(column.stones), count_rows(column.open), column.nr_chains,
-                 row == height_ - 1    ? NO_NEWEST_POINT :
-                 column.stones & here ? STONE :
-                 column.open   & here ? OPEN :
-                 LIBERTY);
-}
-
-template <class Packed>
-void Prover<Packed>::make_contact_costs() {
-    int const h = height_;
-    int const nr_fronts = (h+1) * (h+1);
-    contact_costs_.assign(static_cast<size_t>(nr_fronts) * nr_fronts * (h+3), INFINITE);
-    #pragma omp parallel for schedule(dynamic)
-    for (int left = 0; left < nr_fronts; ++left) {
-        int stones1 = left / (h+1), open1 = left % (h+1), liberties1 = h - stones1 - open1;
-        if (liberties1 < 0) continue;
-        for (int stones2 = 0; stones2 <= h; ++stones2)
-            for (int open2 = 0; stones2 + open2 <= h; ++open2) {
-                int liberties2 = h - stones2 - open2;
-                int16_t* costs = &contact_costs_
-                    [(static_cast<size_t>(left) * nr_fronts + stones2 * (h+1) + open2) * (h+3)];
-                // Try all ways to line up stones with stones and with liberties.
-                // The other stones are next to open points
-                for (int stone_stone = 0; stone_stone <= std::min(stones1, stones2); ++stone_stone) {
-                    int best = INFINITE;
-                    for (int stone_liberty = 0; stone_liberty <= std::min(stones1 - stone_stone, liberties2); ++stone_liberty) {
-                        // Open points that no stone touches
-                        int left_over2 = open2 - (stones1 - stone_stone - stone_liberty);
-                        if (left_over2 < 0) continue;
-                        for (int liberty_stone = 0; liberty_stone <= std::min(stones2 - stone_stone, liberties1); ++liberty_stone) {
-                            int left_over1 = open1 - (stones2 - stone_stone - liberty_stone);
-                            if (left_over1 < 0) continue;
-                            best = std::min(best, stone_liberty + liberty_stone + 2 * (left_over1 + left_over2));
-                        }
-                    }
-                    if (best >= INFINITE) continue;
-                    // Every contact between stones that is not needed is a loop
-                    for (int needed = -2; needed <= stone_stone; ++needed)
-                        costs[needed+2] = std::min<int>(costs[needed+2], best + 2 * (stone_stone - needed));
-                }
-            }
-    }
-}
-
-template <class Packed>
-int Prover<Packed>::lowest_cost(int left_index, int right_index) const {
-    int const chain_numbers = most_chains(height_) + 1;
-    int left_newest  = left_index  % NR_NEWEST_POINTS;
-    int right_newest = right_index % NR_NEWEST_POINTS;
-    left_index  /= NR_NEWEST_POINTS;
-    right_index /= NR_NEWEST_POINTS;
-    int needed = left_index % chain_numbers + right_index % chain_numbers - 1;
-
-    // The vertical contact between the newest points if the cut has a step
-    int vertical_cost = 0;
-    if (left_newest == STONE && right_newest == STONE)
-        --needed;
-    else if (left_newest == STONE || right_newest == STONE) {
-        int other = left_newest == STONE ? right_newest : left_newest;
-        if (other == LIBERTY) vertical_cost = 1;
-        // It was counted as a point that no stone touches
-        if (other == OPEN)    vertical_cost = -2;
-    }
-    if (needed > height_) return INFINITE;
-    size_t nr_fronts = (height_+1) * (height_+1);
-    int cost = contact_costs_[(left_index / chain_numbers * nr_fronts + right_index / chain_numbers) *
-                              (height_+3) + std::max(-2, needed) + 2];
-    return cost >= INFINITE ? INFINITE : cost + vertical_cost;
+int Prover<Packed>::contact_cost(Column const& left, Column const& turned_right) const {
+    Rows right_stones = upside_down_rows(turned_right.stones);
+    Rows right_open   = upside_down_rows(turned_right.open);
+    int nr_loops = count_rows(left.stones & right_stones) - (left.nr_chains + turned_right.nr_chains - 1);
+    if (nr_loops < 0) return INFINITE;
+    return 2 * nr_loops +
+        count_rows(left.stones  & ~right_stones & ~right_open) +
+        count_rows(right_stones & ~left.stones  & ~left.open) +
+        2 * count_rows(left.open  & ~right_stones) +
+        2 * count_rows(right_open & ~left.stones);
 }
 
 /* ========================================================================= */
@@ -468,306 +617,297 @@ void Prover<Packed>::add_finished(FinishedColumns& finished, PackedColumns& colu
 }
 
 // Every stone pattern of the first board column gives exactly one column, so
-// nothing has to be merged until the end
+// nothing has to be merged and only the complete ones have to be stored
 template <class Packed>
-void Prover<Packed>::add_first_board_column(std::vector<ThreadResults>& results,
-                                            std::function<void(ThreadResults&, Packed, int)> const& note) {
-    columns_.assign(1, pack(Column{0, 0, 0, false, 0}));
-    for (int row = 0; row < height_; ++row) {
-        std::vector<PackedColumns> made(results.size());
-        #pragma omp parallel
-        {
-            int thread_nr = omp_get_thread_num();
-            #pragma omp for schedule(static)
-            for (size_t i = 0; i < columns_.size(); ++i)
-                add_point(unpack(columns_[i]), row, true, [&](Column const& column) {
-                    if (column.waste > limit_) return;
-                    Packed packed = pack(column);
-                    note(results[thread_nr], packed, row);
-                    made[thread_nr].push_back(packed);
-                });
+void Prover<Packed>::add_first_board_column(LookAhead const& look_ahead) {
+    std::vector<PackedColumns> made(omp_get_max_threads());
+    std::vector<size_t> nr_added(made.size(), 0);
+    // Add the points from this row down
+    std::function<void(Column, int)> add_points = [&](Column column, int row) {
+        if (row == height_) {
+            Packed packed = pack(column);
+            if (packed <= upside_down(packed)) made[omp_get_thread_num()].push_back(packed);
+            return;
         }
-        columns_.clear();
-        for (auto& part: made) {
-            columns_.insert(columns_.end(), part.begin(), part.end());
-            PackedColumns().swap(part);
-        }
-        nr_added_ += columns_.size();
+        add_point(column, row, true, [&](Column const& next) {
+            if (!look_ahead.can_finish(next, row, limit_)) return;
+            ++nr_added[omp_get_thread_num()];
+            if (row < height_ / 2) {
+                #pragma omp task firstprivate(next, row)
+                add_points(next, row + 1);
+            } else
+                add_points(next, row + 1);
+        });
+    };
+    #pragma omp parallel
+    #pragma omp single
+    add_points(Column{0, 0, 0, false, 0}, 0);
+
+    nr_added_ = 0;
+    size_t nr_columns = 0;
+    for (auto const& columns: made)  nr_columns += columns.size();
+    for (size_t nr_by_thread: nr_added) nr_added_ += nr_by_thread;
+    columns_.clear();
+    columns_.reserve(nr_columns);
+    for (auto& columns: made) {
+        columns_.insert(columns_.end(), columns.begin(), columns.end());
+        PackedColumns().swap(columns);
     }
-    for (auto& packed: columns_) packed = std::min(packed, upside_down(packed));
+    __gnu_parallel::sort(columns_.begin(), columns_.end(), __gnu_parallel::balanced_quicksort_tag());
 }
 
 template <class Packed>
 template <class IsKept>
-void Prover<Packed>::add_board_column(bool is_first, bool wants_lowest_wastes, IsKept const& is_kept) {
+void Prover<Packed>::add_board_column(IsKept const& is_kept) {
     // More columns than this are divided. The columns that need the same work get
     // split over several threads that way, and less memory is used
     size_t const MANY_COLUMNS = 200000;
 
     std::vector<ThreadResults> results(omp_get_max_threads(), ThreadResults(waste_bits_));
-    if (wants_lowest_wastes)
-        for (auto& result: results)
-            result.lowest_wastes.assign(height_, std::vector<int>(nr_indices(), INFINITE));
-    auto note = [&](ThreadResults& result, Packed packed, int row) {
-        if (!wants_lowest_wastes) return;
-        Column column = unpack(packed);
-        int& lowest = result.lowest_wastes[row][numbers_index(column, row)];
-        lowest = std::min(lowest, column.waste);
-    };
-    nr_added_ = 0;
-    board_waste_ = INFINITE;
-
-    if (is_first)
-        add_first_board_column(results, note);
-    else {
-        size_t nr_stored = columns_.size();
-        columns_.reserve(2 * nr_stored);
-        for (size_t i = 0; i < nr_stored; ++i) {
-            Packed turned = upside_down(columns_[i]);
-            if (turned != columns_[i]) columns_.push_back(turned);
-        }
-        __gnu_parallel::sort(columns_.begin(), columns_.end(), __gnu_parallel::balanced_quicksort_tag());
-
-        // Columns with different stones in the lower half stay different until
-        // these rows are reached. So those with the same stones there are handled
-        // together, separate from all others. They follow each other in columns_
-        int const first_lower_row = height_ - height_ / 2;
-        std::vector<std::pair<size_t, size_t>> same_lower_stones;	// begin, end
-        for (size_t i = 0; i < columns_.size(); ++i) {
-            if (!i || stones(columns_[i]) >> first_lower_row != stones(columns_[i-1]) >> first_lower_row)
-                same_lower_stones.emplace_back(i, i);
-            same_lower_stones.back().second = i + 1;
-        }
-        // Most work first
-        std::sort(same_lower_stones.begin(), same_lower_stones.end(),
-                  [](std::pair<size_t, size_t> const& a, std::pair<size_t, size_t> const& b) {
-                      return a.second - a.first > b.second - b.first;
-                  });
-
-        std::vector<FinishedColumns> finished(NR_FINISHED_PARTS);
-        // Add the points from this row down
-        std::function<void(PackedColumns&, int)> add_points = [&](PackedColumns& columns, int row) {
-            ThreadResults& result = results[omp_get_thread_num()];
-            for (; row < height_; ++row) {
-                if (columns.size() > MANY_COLUMNS && row > 1) {
-                    // Columns with different stones in the rows that are done
-                    // never become equal anymore, so they can be separated
-                    Rows done = (static_cast<Rows>(1) << row) - 1;
-                    std::sort(columns.begin(), columns.end(), [&](Packed a, Packed b) {
-                        return (stones(a) & done) < (stones(b) & done);
-                    });
-                    size_t begin = 0;
-                    for (size_t end = 1; end <= columns.size(); ++end) {
-                        bool is_last = end == columns.size();
-                        if (!is_last && (end - begin < MANY_COLUMNS / 8 ||
-                                         (stones(columns[end]) & done) == (stones(columns[end-1]) & done)))
-                            continue;
-                        // All of them have the same stones there
-                        if (begin == 0 && is_last) break;
-                        auto part = std::make_shared<PackedColumns>(columns.begin() + begin, columns.begin() + end);
-                        begin = end;
-                        #pragma omp task firstprivate(part, row)
-                        add_points(*part, row);
-                    }
-                    if (begin) return;
-                }
-                result.fronts.clear(columns.size() * 3 / 2);
-                for (Packed packed: columns)
-                    add_point(unpack(packed), row, false, [&](Column const& column) {
-                        if (is_kept(column, row)) result.fronts.insert(pack(column));
-                    });
-                columns.clear();
-                result.fronts.for_each([&](Packed packed) {
-                    columns.push_back(packed);
-                    note(result, packed, row);
-                });
-                result.nr_added += columns.size();
-            }
-            for (Packed packed: columns) {
-                Column column = unpack(packed);
-                // The board can end here if there is one group. Its right edge
-                // counts as a front without stones where all points are known
-                if (column.nr_chains == 1)
-                    result.board_waste = std::min
-                        (result.board_waste, column.waste + count_rows(column.stones) + 2 * count_rows(column.open));
-                Packed stored = std::min(packed, upside_down(packed));
-                int part = hash(stored >> waste_bits_) >> 40 & (NR_FINISHED_PARTS - 1);
-                result.finished[part].push_back(stored);
-                if (result.finished[part].size() >= 512) add_finished(finished[part], result.finished[part]);
-            }
-        };
-        #pragma omp parallel for schedule(dynamic)
-        for (size_t i = 0; i < same_lower_stones.size(); ++i) {
-            PackedColumns columns(columns_.begin() + same_lower_stones[i].first,
-                                  columns_.begin() + same_lower_stones[i].second);
-            add_points(columns, 0);
-        }
-        PackedColumns().swap(columns_);
-
-        size_t nr_finished = 0;
-        #pragma omp parallel for schedule(dynamic) reduction(+:nr_finished)
-        for (int part = 0; part < NR_FINISHED_PARTS; ++part) {
-            for (auto& result: results) add_finished(finished[part], result.finished[part]);
-            std::sort(finished[part].columns.begin(), finished[part].columns.end());
-            erase_equal_fronts(finished[part].columns);
-            finished[part].columns.shrink_to_fit();
-            nr_finished += finished[part].columns.size();
-        }
-        columns_.reserve(nr_finished);
-        for (auto& part: finished) {
-            columns_.insert(columns_.end(), part.columns.begin(), part.columns.end());
-            PackedColumns().swap(part.columns);
-        }
+    size_t nr_stored = columns_.size();
+    columns_.reserve(2 * nr_stored);
+    for (size_t i = 0; i < nr_stored; ++i) {
+        Packed turned = upside_down(columns_[i]);
+        if (turned != columns_[i]) columns_.push_back(turned);
     }
     __gnu_parallel::sort(columns_.begin(), columns_.end(), __gnu_parallel::balanced_quicksort_tag());
-    if (is_first) erase_equal_fronts(columns_);
-    columns_.shrink_to_fit();
 
-    for (auto const& result: results) {
-        nr_added_ += result.nr_added;
-        board_waste_ = std::min(board_waste_, result.board_waste);
+    // Columns with different stones in the lower half stay different until
+    // these rows are reached. So those with the same stones there are handled
+    // together, separate from all others. They follow each other in columns_
+    int const first_lower_row = height_ - height_ / 2;
+    std::vector<std::pair<size_t, size_t>> same_lower_stones;	// begin, end
+    for (size_t i = 0; i < columns_.size(); ++i) {
+        if (!i || stones(columns_[i]) >> first_lower_row != stones(columns_[i-1]) >> first_lower_row)
+            same_lower_stones.emplace_back(i, i);
+        same_lower_stones.back().second = i + 1;
     }
-    if (wants_lowest_wastes) {
-        new_lowest_wastes_.assign(height_, LowestWastes());
-        for (int row = 0; row < height_; ++row)
-            for (int i = 0; i < nr_indices(); ++i) {
-                int lowest = INFINITE;
-                for (auto const& result: results) lowest = std::min(lowest, result.lowest_wastes[row][i]);
-                if (lowest < INFINITE) new_lowest_wastes_[row].push_back(LowestWaste{i, lowest});
+    // Most work first
+    std::sort(same_lower_stones.begin(), same_lower_stones.end(),
+              [](std::pair<size_t, size_t> const& a, std::pair<size_t, size_t> const& b) {
+                  return a.second - a.first > b.second - b.first;
+              });
+
+    std::vector<FinishedColumns> finished(NR_FINISHED_PARTS);
+    // Add the points from this row down
+    std::function<void(PackedColumns&, int)> add_points = [&](PackedColumns& columns, int row) {
+        ThreadResults& result = results[omp_get_thread_num()];
+        for (; row < height_; ++row) {
+            if (columns.size() > MANY_COLUMNS && row > 1) {
+                // Columns with different stones in the rows that are done
+                // never become equal anymore, so they can be separated
+                Rows done = (static_cast<Rows>(1) << row) - 1;
+                std::sort(columns.begin(), columns.end(), [&](Packed a, Packed b) {
+                    return (stones(a) & done) < (stones(b) & done);
+                });
+                size_t begin = 0;
+                for (size_t end = 1; end <= columns.size(); ++end) {
+                    bool is_last = end == columns.size();
+                    if (!is_last && (end - begin < MANY_COLUMNS / 8 ||
+                                     (stones(columns[end]) & done) == (stones(columns[end-1]) & done)))
+                        continue;
+                    // All of them have the same stones there
+                    if (begin == 0 && is_last) break;
+                    auto part = std::make_shared<PackedColumns>(columns.begin() + begin, columns.begin() + end);
+                    begin = end;
+                    #pragma omp task firstprivate(part, row)
+                    add_points(*part, row);
+                }
+                if (begin) return;
             }
+            result.fronts.clear(columns.size() * 3 / 2);
+            for (Packed packed: columns)
+                add_point(unpack(packed), row, false, [&](Column const& column) {
+                    if (is_kept(column, row)) result.fronts.insert(pack(column));
+                });
+            columns.clear();
+            result.fronts.for_each([&](Packed packed) { columns.push_back(packed); });
+            result.nr_added += columns.size();
+        }
+        for (Packed packed: columns) {
+            // Of a column and its upside down version the lowest one is enough
+            if (packed > upside_down(packed)) continue;
+            int part = hash(packed >> waste_bits_) >> 40 & (NR_FINISHED_PARTS - 1);
+            result.finished[part].push_back(packed);
+            if (result.finished[part].size() >= 512) add_finished(finished[part], result.finished[part]);
+        }
+    };
+    #pragma omp parallel for schedule(dynamic)
+    for (size_t i = 0; i < same_lower_stones.size(); ++i) {
+        PackedColumns columns(columns_.begin() + same_lower_stones[i].first,
+                              columns_.begin() + same_lower_stones[i].second);
+        add_points(columns, 0);
     }
+    PackedColumns().swap(columns_);
+
+    size_t nr_finished = 0;
+    #pragma omp parallel for schedule(dynamic) reduction(+:nr_finished)
+    for (int part = 0; part < NR_FINISHED_PARTS; ++part) {
+        for (auto& result: results) add_finished(finished[part], result.finished[part]);
+        std::sort(finished[part].columns.begin(), finished[part].columns.end());
+        erase_equal_fronts(finished[part].columns);
+        finished[part].columns.shrink_to_fit();
+        nr_finished += finished[part].columns.size();
+    }
+    columns_.reserve(nr_finished);
+    for (auto& part: finished) {
+        columns_.insert(columns_.end(), part.columns.begin(), part.columns.end());
+        PackedColumns().swap(part.columns);
+    }
+    __gnu_parallel::sort(columns_.begin(), columns_.end(), __gnu_parallel::balanced_quicksort_tag());
+
+    nr_added_ = 0;
+    for (auto const& result: results) nr_added_ += result.nr_added;
 }
 
 /* ========================================================================= */
 
 template <class Packed>
-void Prover<Packed>::print_progress(char const* pass, int width) const {
+void Prover<Packed>::print_progress(char const* part, int width) const {
     if (is_quiet_) return;
-    printf(" %s pass, width %2d: %11zu columns, %13zu added (%8.2f s, %6.0f MB)\n",
-           pass, width, columns_.size(), nr_added_, seconds() - start_, peak_megabytes());
+    printf(" %s, width %2d: %11zu columns, %13zu added (%8.2f s, %6.0f MB)\n",
+           part, width, columns_.size(), nr_added_, seconds() - start_, peak_megabytes());
     fflush(stdout);
 }
 
 template <class Packed>
-void Prover<Packed>::run_first_pass() {
-    // Big column sets are not saved. They get smaller before they repeat
-    size_t const MOST_SAVED_COLUMNS = 5000000;
-    std::vector<PackedColumns> saved;		// Index is the width - 1
-    for (int width = 1; !period_; ++width) {
-        add_board_column(width == 1, true, [&](Column const& column, int) {
-            return column.waste <= limit_;
-        });
-        print_progress("first", width);
-        lowest_wastes_.push_back(new_lowest_wastes_);
-        if (width == start_width_) start_columns_ = columns_;
-        if (width >= start_width_ && columns_.size() <= MOST_SAVED_COLUMNS)
-            for (int earlier = 1; earlier < width; ++earlier)
-                if (saved[earlier-1] == columns_) period_ = width - earlier;
-        saved.push_back(columns_.size() <= MOST_SAVED_COLUMNS ? columns_ : PackedColumns(1, 0));
+void Prover<Packed>::make_half_boards() {
+    {
+        LookAhead look_ahead(height_, half_width_, true, LookAhead::BETWEEN_COLUMNS, limit_);
+        for (int width = 1; width <= half_width_; ++width) {
+            look_ahead.go_to(width - 1);
+            if (width == 1)
+                add_first_board_column(look_ahead);
+            else
+                add_board_column([&](Column const& column, int row) {
+                    return look_ahead.can_finish(column, row, limit_);
+                });
+            print_progress("left part", width);
+        }
+    }
+    for (int width = half_width_; !period_; ++width) {
+        if (width > half_width_) {
+            add_board_column([&](Column const& column, int) { return column.waste <= limit_; });
+            print_progress("left part", width);
+        }
+        for (size_t i = 0; i < half_boards_.size(); ++i)
+            if (half_boards_[i] == columns_) period_ = half_boards_.size() - i;
+        if (!period_) half_boards_.push_back(columns_);
     }
 }
 
 template <class Packed>
-auto Prover<Packed>::remaining_wastes(int width) const -> std::vector<LowestWastes> {
-    std::vector<LowestWastes> remaining(height_);
-    int const nr_calculated = lowest_wastes_.size();
-    // How many complete board columns there can be at the right of the current
-    // one. Only boards that are at least as wide as they are high are considered
-    int const lowest_nr_right  = std::max(0, height_ - width - 1);
-    int const highest_nr_right = std::max(lowest_nr_right, nr_calculated) + period_ - 1;
-    for (int row = 0; row < height_; ++row) {
-        std::map<int, int> lowest;
-        for (int nr_right = lowest_nr_right; nr_right <= highest_nr_right; ++nr_right) {
-            // The right part turned by 180 degrees ends at this point
-            int nr_points = nr_right * height_ + height_ - 1 - row;
-            if (nr_points == 0) {
-                lowest[edge_index()] = 0;
-                continue;
-            }
-            int board_column = (nr_points - 1) / height_;
-            while (board_column >= nr_calculated) board_column -= period_;
-            for (auto const& lowest_waste: lowest_wastes_[board_column][(nr_points - 1) % height_]) {
-                auto place = lowest.emplace(lowest_waste.numbers_index, lowest_waste.waste).first;
-                place->second = std::min(place->second, lowest_waste.waste);
-            }
-        }
-        for (auto const& lowest_waste: lowest) remaining[row].push_back(LowestWaste{lowest_waste.first, lowest_waste.second});
-    }
-    return remaining;
+int Prover<Packed>::half_board_index(int width) const {
+    int index = width - half_width_;
+    int const nr_different = half_boards_.size();
+    if (index >= nr_different) index -= (index - nr_different + period_) / period_ * period_;
+    return index;
 }
 
 template <class Packed>
-bool Prover<Packed>::run_second_pass() {
-    columns_.swap(start_columns_);
-    std::vector<PackedColumns> saved;		// From width height_ on
-    bool is_beaten = false, finds_all = true;
-    for (int width = start_width_; ; ++width) {
-        std::vector<LowestWastes> remaining = remaining_wastes(width);
-        // Index is row * nr_indices() + numbers_index. Is -1 if not yet known
-        std::vector<std::atomic<int>> lowest_remaining(height_ * nr_indices());
-        for (auto& lowest: lowest_remaining) lowest.store(-1, std::memory_order_relaxed);
-
-        add_board_column(false, false, [&](Column const& column, int row) {
-            if (column.waste <= limit_) return true;
-            if (column.waste >  budget_) return false;
-            int const column_index = numbers_index(column, row);
-            auto& known = lowest_remaining[row * nr_indices() + column_index];
-            int lowest = known.load(std::memory_order_relaxed);
-            if (lowest < 0) {
-                lowest = INFINITE;
-                for (auto const& lowest_waste: remaining[row])
-                    lowest = std::min(lowest, lowest_waste.waste + lowest_cost(column_index, lowest_waste.numbers_index));
-                // The real cost is never negative
-                lowest = std::max(lowest, 0);
-                known.store(lowest, std::memory_order_relaxed);
-            }
-            return column.waste + lowest <= budget_;
+bool Prover<Packed>::has_narrow_right_side(PackedColumns const& left_columns, LookAhead& look_ahead) {
+    columns_ = left_columns;
+    for (int width = 1; width <= half_width_; ++width) {
+        look_ahead.go_to(width - 1);
+        add_board_column([&](Column const& column, int row) {
+            return look_ahead.can_finish(column, row, budget_);
         });
-        print_progress("second", width + 1);
-        if (width + 1 < height_) continue;
-
-        if (board_waste_ <= (finds_equal_ ? budget_ - 3 : budget_)) {
-            is_beaten = true;
-            printf("A combination of columns beats the formula on %dx%d. It may be several groups that are counted as one\n",
-                   width + 1, height_);
-        }
-        finds_all &= board_waste_ <= budget_;
-        // From here on the rule to keep a column is the same for every width
-        for (auto const& columns: saved)
-            if (columns == columns_) {
-                if (finds_equal_)
-                    printf(finds_all ?
-                           "Height %d: finds the formula for every width from %d up" :
-                           "Height %d: PROGRAM ERROR, does not find the formula for every width from %d up",
-                           height_, height_);
-                else
-                    printf(is_beaten ?
-                           "Height %d: NOT PROVEN for every width from %d up" :
-                           "Height %d: PROVEN, no group has more liberties than the formula for any width from %d up",
-                           height_, height_);
-                printf(" (%.2f s, %.0f MB)\n", seconds() - start_, peak_megabytes());
-                return !is_beaten && (!finds_equal_ || finds_all);
-            }
-        saved.push_back(columns_);
+        print_progress("right part", width);
     }
+    return std::any_of(columns_.begin(), columns_.end(), [&](Packed packed) {
+        Column column = unpack(packed);
+        return is_wanted(column.waste + edge_cost(column));
+    });
+}
+
+template <class Packed>
+std::vector<bool> Prover<Packed>::has_wide_right_sides(PackedColumns const& left_columns,
+                                                       std::vector<PackedColumns> const& right_parts) {
+    std::vector<bool> is_found;
+    int lowest_right_waste = budget_;
+    for (auto const& right_columns: right_parts)
+        for (Packed packed: right_columns)
+            lowest_right_waste = std::min(lowest_right_waste, unpack(packed).waste);
+    columns_ = left_columns;
+    add_board_column([&](Column const& column, int) {
+        return column.waste <= budget_ - lowest_right_waste;
+    });
+    print_progress("board column between two parts", 1);
+    for (auto const& right_columns: right_parts) {
+        std::vector<Column> rights;
+        for (Packed packed: right_columns)
+            if (unpack(packed).waste < budget_ - limit_) {
+                rights.push_back(unpack(packed));
+                rights.push_back(unpack(upside_down(packed)));
+            }
+        bool is_any = false;
+        #pragma omp parallel for schedule(static) reduction(||:is_any)
+        for (size_t i = 0; i < columns_.size(); ++i) {
+            Column left = unpack(columns_[i]);
+            for (Column const& right: rights)
+                if (left.waste + right.waste <= budget_ &&
+                    is_wanted(left.waste + right.waste + contact_cost(left, right))) is_any = true;
+        }
+        is_found.push_back(is_any);
+    }
+    return is_found;
 }
 
 template <class Packed>
 bool Prover<Packed>::run() {
-    run_first_pass();
-    return run_second_pass();
+    make_half_boards();
+    int const nr_different = half_boards_.size();
+
+    // Index is a place in half_boards_
+    std::vector<bool> has_narrow(nr_different, false);
+    {
+        LookAhead look_ahead(height_, half_width_, false, LookAhead::RIGHT_EDGE, budget_);
+        for (int i = 0; i < nr_different; ++i)
+            // Smaller left parts are only needed if they return at a higher width
+            if (i + half_width_ >= height_ - half_width_ || i >= nr_different - period_)
+                has_narrow[i] = has_narrow_right_side(half_boards_[i], look_ahead);
+    }
+    std::vector<std::vector<bool>> has_wide;
+    for (auto const& left_columns: half_boards_)
+        has_wide.push_back(has_wide_right_sides(left_columns, half_boards_));
+
+    // For higher widths everything repeats
+    int const last_width = height_ + 2 * (nr_different + period_);
+    bool finds_any = false, finds_all = true;
+    for (int width = height_; width <= last_width; ++width) {
+        bool is_found = has_narrow[half_board_index(width - half_width_)];
+        for (int left = half_width_; left + 1 + half_width_ <= width; ++left)
+            if (has_wide[half_board_index(left)][half_board_index(width - 1 - left)]) is_found = true;
+        if (is_found && !finds_equal_)
+            printf("A combination of columns beats the formula on %dx%d. It may be several groups that are counted as one\n",
+                   width, height_);
+        finds_any |= is_found;
+        finds_all &= is_found;
+    }
+    if (finds_equal_)
+        printf(finds_all ?
+               "Height %d: finds the formula for every width from %d up" :
+               "Height %d: PROGRAM ERROR, does not find the formula for every width from %d up",
+               height_, height_);
+    else
+        printf(finds_any ?
+               "Height %d: NOT PROVEN for every width from %d up" :
+               "Height %d: PROVEN, no group has more liberties than the formula for any width from %d up",
+               height_, height_);
+    printf(" (%.2f s, %.0f MB)\n", seconds() - start_, peak_megabytes());
+    return finds_equal_ ? finds_all : !finds_any;
 }
 
 /* ========================================================================= */
 
 #ifndef NO_MAIN
 
-// Only a warning: about 0.15 GB at height 24 and 8 times more for every next one
+// Only a warning: about 0.4 GB at height 30 and 7 times more for every next one
 static void warn_if_low_memory(int height) {
-    double needed = 0.15e9;
-    for (int h = 24; h < height; h += 3) needed *= 8;
+    double needed = 0.4e9;
+    for (int h = 30; h < height; h += 3) needed *= 7;
     double available = static_cast<double>(sysconf(_SC_PHYS_PAGES)) * sysconf(_SC_PAGE_SIZE);
-    if (height > 24 && needed > available)
+    if (height > 30 && needed > available)
         fprintf(stderr, "WARNING: Height %d probably needs about %.0f GB, this computer has %.0f GB\n",
                 height, needed / 1e9, available / 1e9);
 }
