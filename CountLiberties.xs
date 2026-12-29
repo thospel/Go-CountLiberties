@@ -4470,12 +4470,55 @@ CountLiberties::~CountLiberties() {
  gets dropped, even if columns are dropped for others that are only equally
  good. This uses nothing about loops or about stones at the edge of the board.
 
+ Stones on the top and bottom row. If height >= 3 the rules of PRUNE_SIDES are
+ also applied here (see the comment about these at the start of this file):
+
+   A. No stone directly to the right of a stone on the top or bottom row
+   B. No stone directly to the right of a liberty on the top or bottom row that
+      already touches a stone
+
+ So such a stone is only put if the point at its left is open or off the board.
+ Steps 1 to 3 of that comment show that for each board size there is a group with
+ the maximum number of liberties that follows both rules. (It can be shifted to
+ the left until it has a stone in the first two board columns, so dropping the
+ empty board after these does not matter.) But a column that is
+ good for a group that follows the rules can have extra stones, so it may not be
+ allowed to add the same stone. It turns out that it can then do without it.
+
+ Let M be the number of liberties of a group that follows the rules. Say column F
+ has e liberties to spare for a group H if F is good for the front X of H, even
+ when F gets e liberties less. The claim is that at every point there is a column
+ F and a group H that follows the rules, where F has e liberties to spare for H
+ and liberties(H) + e >= M. At the start F is the empty board, H is the group with
+ M liberties and e = 0. When F is dropped for another column that one takes its
+ place. If H adds a point then F can add the same point as shown above, except if
+ it is a stone s on the top (or bottom) row and the point p at the left of s is a
+ stone or a touched point in F:
+
+   - H follows the rules, so in H point p is open. In F it is not, so 2 gives F
+     one liberty for p. p is not in the next front, so that one is to spare.
+   - H already has other stones, since without any stone F has none either. H has
+     no stone at the left of s, and by rule A none at the right. So s only touches
+     the stone below it. So H without s is still one group.
+   - Without s the point of s is a liberty, and at most the liberties at the left
+     and right of s are lost. So H without s has at most 1 liberty less than H.
+   - H without s follows the rules. A stone 2 points to the right of s would break
+     rule B in H, since the point in between touches s.
+   - F adds an empty point instead of s and is good for H without s. If p is a
+     stone in F this point is a liberty of F while it is still open in H, so then
+     F gets the liberty that 2 asks for.
+
+ So take H without s for H, and e+1 for e. At the right edge F has 1 chain and at
+ least liberties(H) + e >= M liberties. So the maximum is still never too low.
+
  A column turned upside down has the same future, but upside down. So after both
  points of a pair of rows only one of these two columns is kept.
 
  The columns of the next board column only depend on the current ones. So when a
  complete set repeats, apart from a fixed increase of the liberties, it keeps
  repeating and the maximum is known for every width.
+ (Making the first board column is different since it has nothing at its left, but
+ the sets that are compared come after that.)
 
  How the columns are stored. The rows are divided in the top 5 rows and the
  lower rows. The pattern of the lower rows is called lower_rows in the code. For
@@ -4517,11 +4560,13 @@ CountLiberties::~CountLiberties() {
  dropped for an equally good column that does not. For that the search can be
  repeated with extra_liberties(E), E >= 1. A column is then only dropped if the
  other one has at least E liberties more than needed to cover it. Suppose a group
- has M liberties. If one of its columns were dropped, the column it is dropped for
- is good for that group with E liberties to spare. These are never lost, so at the
- right edge there would be a column with 1 chain and at least M+E liberties. So if
- the maximum of the run with E is less than M+E all columns of all groups with M
- liberties are kept, and the search finds one if there is any.
+ that follows the rules for the top and bottom row has M liberties. If one of its
+ columns were dropped, the column it is dropped for has E liberties to spare for
+ that group. As shown above liberties(H) + e never goes down, so at the right edge
+ there would be a column with 1 chain and at least M+E liberties. So if the maximum
+ of the run with E is less than M+E all columns of all these groups are kept, and
+ the search finds one if there is any. And no group has more than M liberties, so
+ if any group has M liberties there also is one that follows the rules.
 
  M is the maximum of the run with E = 0. The run with E = 1 can have a higher
  maximum, since it can also keep more combinations that are not a single group.
@@ -4568,6 +4613,9 @@ class CountChains {
         // This many are saved and compressed together
         LOWER_ROWS_PER_PART	= 256,
     };
+    // Set to false to put stones on the top and bottom row without restrictions.
+    // Gives the same maximums but is slower
+    static bool const PRUNE_SIDES = true;
     // Number of columns of a pattern that means "look in nr_if_many"
     static uint const MANY_COLUMNS = UINT16_MAX;
 
@@ -4767,6 +4815,8 @@ class CountChains {
     struct Point {
         int row;
         Pattern stone;
+        // On the top or bottom row and PRUNE_SIDES applies
+        bool prune_sides;
         // Last point of the board column
         bool is_last;
         // The neighbours above and below in the same board column are known
@@ -5185,6 +5235,7 @@ auto CountChains::make_point_pair(int first_point) const -> PointPair {
         Point point;
         point.row     = from_top ? point_nr/2 : height_-1 - point_nr/2;
         point.stone   = static_cast<Pattern>(1) << point.row;
+        point.prune_sides = PRUNE_SIDES && height_ >= 3 && first_point == 0;
         point.is_last = point_nr == height_-1;
         point.knows_upper = point.row > 0         && (from_top  || point.is_last);
         point.knows_lower = point.row < height_-1 && (!from_top || point.is_last);
@@ -5400,6 +5451,9 @@ void CountChains::add_empty(Point const& point, Pattern pattern,
 void CountChains::add_stone(Point const& point, Pattern pattern,
                             PackedColumns const& columns_before, PackedColumns& columns_after) const {
     bool stone_at_left = pattern & point.stone;
+    // In the first board column there is nothing at the left
+    bool prune_sides = point.prune_sides && width_ > 1;
+    if (prune_sides && stone_at_left) return;
     uint nr_touched = __builtin_popcount(pattern & point.neighbours);
     int nr_new_runs = nr_runs(pattern | point.stone, point);
     // The join bits that say that 2 of the touched stones are the same chain
@@ -5411,6 +5465,7 @@ void CountChains::add_stone(Point const& point, Pattern pattern,
         uint nr_chains = nr_chains_of(column);
         // The group was already finished
         if (nr_chains && !pattern) continue;
+        if (prune_sides && column & point.stone) continue;
         uint old_joins = joins(column);
         uint new_joins = (old_joins & point.kept_join) | new_join;
         uint new_shortfall = shortfall(column) + point.max_new_liberties -
