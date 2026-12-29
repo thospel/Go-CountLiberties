@@ -5161,7 +5161,7 @@ class CountChains {
                    PackedColumns const& columns_before, PackedColumns& columns_after) const HOT;
     void add_stone(Point const& point, Pattern pattern,
                    PackedColumns const& columns_before, PackedColumns& columns_after) const HOT;
-    // F and G have the same pattern
+    // F and G have the same pattern, and G has at least one chain
     bool covers(PackedColumn f, PackedColumn g) const;
     void drop_covered_by_same_pattern(PackedColumns& columns) const HOT;
 
@@ -5756,13 +5756,14 @@ void CountChains::add_stone(Point const& point, Pattern pattern,
 
 ALWAYS_INLINE
 bool CountChains::covers(PackedColumn f, PackedColumn g) const {
-    uint nr_chains_f = nr_chains_of(f);
+    uint nr_chains_f = nr_chains_of(f), nr_chains_g = nr_chains_of(g);
+    // The number of chains is tested first since that is fast and often rejects F.
     // Both have the same stones, so only the joins of F can connect runs of G
     return
+        nr_chains_f && nr_chains_f <= nr_chains_g &&
         shortfall(f) + __builtin_popcount(closed_points(f) & ~g) + extra_liberties_ <= shortfall(g) &&
-        nr_chains_f &&
         (nr_chains_f == 1 ||
-         nr_chains_f + __builtin_popcount(joins(f) & ~joins(g)) <= nr_chains_of(g));
+         nr_chains_f + __builtin_popcount(joins(f) & ~joins(g)) <= nr_chains_g);
 }
 
 void CountChains::drop_covered_by_same_pattern(PackedColumns& columns) const {
@@ -6140,8 +6141,10 @@ bool CountChains::is_covered(PackedColumn g, ColumnsWithExtraStone const& with_e
         int shortfall_f = shortfall(f);
         // They are sorted by shortfall
         if (shortfall_f > most_shortfall_f) return false;
-        if (shortfall_f + __builtin_popcount(closed_points(f) & open_in_g) > most_shortfall) continue;
         uint nr_chains_f = nr_chains_of(f);
+        // This is tested first since it is fast and skips most of them
+        if (nr_chains_f > nr_chains_g) continue;
+        if (shortfall_f + __builtin_popcount(closed_points(f) & open_in_g) > most_shortfall) continue;
         if (nr_chains_f == 1) return true;
         // How many times runs of G get connected
         uint nr_connections = __builtin_popcountll(f & ~g & extra_stone.other_joins) +
