@@ -66,8 +66,21 @@ $CC = "$ccache $CC" if $ccache;
 
 # Optional: compress the columns that are saved by --count_chains --solution
 my $has_zstd = can_link("-lzstd", "#include <zstd.h>\nint main() { return ZSTD_isError(ZSTD_compressBound(1)); }\n");
-print $has_zstd ? "Found zstd, saved columns will be compressed\n" :
-    "No zstd development files found, saved columns will not be compressed\n";
+if ($has_zstd) {
+    print "Found zstd, saved columns will be compressed\n";
+} else {
+    warn "WARNING: No zstd development files found. Columns saved by --count_chains --solution\n",
+        "will not be compressed and need about 3 to 4 times more disk space.\n",
+        "To fix this, install libzstd-dev (Debian: apt install libzstd-dev) and run perl Makefile.PL again.\n";
+}
+
+# Optional: needed by --paranoid when its file name ends in .gz
+my $has_perlio_gzip = eval { require PerlIO::gzip; 1 };
+if (!$has_perlio_gzip) {
+    warn "WARNING: The Perl module PerlIO::gzip is not installed.\n",
+        "--paranoid will not work with a file name ending in .gz without it.\n",
+        "To fix this, install it (Debian: apt install libperlio-gzip-perl) and run perl Makefile.PL again.\n";
+}
 
 WriteMakefile
     (NAME		=> 'Go::CountLiberties',
