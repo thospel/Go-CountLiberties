@@ -7,6 +7,7 @@ count\_liberties - Calculate the maximum number of liberties one group on a go b
     count_liberties --blib <other_options>
     count_liberties [--solution] [--quiet] [[<min_n>] <max_n>]
     count_liberties [--count_chains] <other_options>
+    count_liberties --count_chains --solution [--solution_directory <directory>] <other_options>
     count_liberties [--save_thread] [-t <threads>] [--threads <threads>] <other_options>
     count_liberties [--tcmalloc] [--jemalloc] [--llmalloc] [--libcmalloc] [--hugepages [mount_point]] <other_options>
     count_liberties [--map_load_factor <float>] [--topology_load_factor <float>]  <other_options>
@@ -39,15 +40,27 @@ If no arguments are given it runs for all board heights from 1 to the maximum su
 
     Which solution will be found is not deterministic if there is more than one thread.
 
+    Together with [--count\_chains](#count_chains) this works in a different way, see [--solution\_directory](#solution_directory).
+
+- --solution\_directory &lt;directory>
+
+    Only used for the combination of [--count\_chains](#count_chains) and [--solution](#solution). In that case the program saves part of the columns while calculating the maximums. After that it goes back from the right edge of the board to the left, for all board widths at the same time, and calculates the columns that were not saved again. This takes about as long as calculating the maximums up to the square board.
+
+    The columns are saved in a file in the current directory, or in the directory given by this option. If the directory is an empty string (`--solution_directory ""`) they are kept in memory. The file is compressed if the program was compiled with zstd. Its name is removed immediately after creating it, so you will not see the file and it is always gone when the program stops, however that happens. The program tells how many bytes it needed.
+
+    Every board is checked before it is printed: it must be one group, and the liberties are counted again. If no single group is found for some width the program searches again for that width while keeping more columns. That is a lot slower and needs more memory, but it finds a group if there is one. If there is none, the program shows a board where several groups together have that number of liberties, and at the end stops with the message `NOT PROVEN`. The solutions that are found do not depend on the number of threads.
+
 - --count\_chains
 
     Use a method that only remembers how many separate chains of stones the last known points contain instead of which stones are connected. This gives the same results but is a lot faster and uses a lot less memory. It works for board heights up to `31`, if you have enough memory and patience. A warning is given if the program probably needs more memory than is available.
 
     In principle this method could combine stones that can never become one group and give a number that is too high, but never one that is too low. So the result is proven if there is a group with that number of liberties, which is the case if it is equal to the lower bound that the program knows for each board size. If the number is higher the program stops with the message `NOT PROVEN` and the height and width where it happened. The general rule is compared with the lower bound for all widths, also those that were not calculated.
 
+    The program also says which command to run to check if a single group really can have the higher number. That command uses [--solution](#solution), which looks for such a group. The program never starts that by itself since it takes more time and needs space to save columns.
+
     The memory in the output lines is the most memory the program really used up to that point (without this option it is the size of the address space).
 
-    This option can not be combined with [--solution](#solution) yet. It also can not be combined with `--stats`, `--dump`, `--debug_max_size`, `--debug_history`, `--history_bits`, `--map_load_factor` and `--topology_load_factor`.
+    This option can not be combined with `--stats`, `--dump`, `--debug_max_size`, `--debug_history`, `--history_bits`, `--map_load_factor` and `--topology_load_factor`.
 
 - --quiet
 

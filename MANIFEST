@@ -22,7 +22,9 @@ t/01_syntax.t
 t/02_strict.t
 t/03_count_chains.t
 t/04_general_rule.t
+t/05_count_chains_solution.t
 t/TestDrive.pm
+t/WrongBoards.pm
 t/WrongRepeat.pm
 typemap
 version_check

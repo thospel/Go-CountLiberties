@@ -4,7 +4,7 @@
 use strict;
 use warnings;
 
-use Test::More tests => 14;
+use Test::More tests => 15;
 use FindBin qw($Bin);
 
 # Returns the exit code and everything count_liberties prints. If
@@ -30,6 +30,7 @@ for my $option ("", "--count_chains") {
 my ($exit_code, $output) = count_liberties(2, "--count_chains", 4, 4);
 isnt($exit_code, 0, "Rule that is too high is an error with --count_chains");
 like($output, qr/^NOT PROVEN: Height 4, width 4 gives 12 liberties instead of 9 \(from the general rule\)/m, "Not proven");
+like($output, qr/run: count_liberties --count_chains --solution 4$/m, "Says how to check it");
 unlike($output, qr/General rule for/, "Rule that is not proven is not printed");
 
 ($exit_code, $output) = count_liberties(2, 4, 4);

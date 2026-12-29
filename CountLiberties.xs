@@ -53,6 +53,10 @@
 # include <jemalloc/jemalloc.h>
 #endif /* JEMALLOC */
 
+#ifdef HAVE_ZSTD
+# include <zstd.h>
+#endif /* HAVE_ZSTD */
+
 #include <errno.h>
 #include <assert.h>
 
@@ -70,6 +74,7 @@
 #include <algorithm>
 #include <vector>
 #include <thread>
+#include <tuple>
 #include <atomic>
 #include <mutex>
 #include <condition_variable>
@@ -77,7 +82,10 @@
 #include <memory>
 #include <unordered_map>
 
+#include <fcntl.h>
 #include <sched.h>
+#include <unistd.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 
 // These are actually in revision.cpp
@@ -4484,6 +4492,42 @@ CountLiberties::~CountLiberties() {
  (lower_rows_in_release_order_), where all lower_rows that are needed to make the
  same new columns are close together. LowerRowsReleasedTogether are lower_rows
  whose columns are released at the same time.
+
+ Making a board. A step adds one pair of points. Start with the best columns at
+ the right edge and go back step by step. For each column find all columns of the
+ step before that can become it with exactly the right number of liberties. All
+ these are followed, each together with the board at the right of the front and
+ which stones of the front are connected by the stones at the right (RightPart).
+ If a chain at the right has no stone in the front anymore while there are other
+ stones left it can never become part of one group, so then that way back stops.
+ Every way that reaches the empty board gives one group with the maximum number of
+ liberties.
+
+ A step does not depend on the width of the board. So all widths can be done
+ while going back once: when the end of a board column is passed the best columns
+ for the board that ends there join in.
+
+ Going back needs the columns after every step. Only those after every
+ save_interval_ steps are saved while calculating the maximums. The ones in
+ between are calculated again, and saved until the search has passed them. So
+ every step is done twice, but only about 2 * sqrt(number of steps) column sets
+ are saved at the same time.
+
+ It can happen that none of the best columns comes from a single group: it was
+ dropped for an equally good column that does not. For that the search can be
+ repeated with extra_liberties(E), E >= 1. A column is then only dropped if the
+ other one has at least E liberties more than needed to cover it. Suppose a group
+ has M liberties. If one of its columns were dropped, the column it is dropped for
+ is good for that group with E liberties to spare. These are never lost, so at the
+ right edge there would be a column with 1 chain and at least M+E liberties. So if
+ the maximum of the run with E is less than M+E all columns of all groups with M
+ liberties are kept, and the search finds one if there is any.
+
+ M is the maximum of the run with E = 0. The run with E = 1 can have a higher
+ maximum, since it can also keep more combinations that are not a single group.
+ Then E has to be increased until the maximum is less than M+E. This always works
+ since the maximum can't be higher than without dropping any column. Nothing here
+ uses what the maximum should be.
 */
 class CountChains {
   public:
@@ -4521,6 +4565,8 @@ class CountChains {
         CLOSENESS_OF_BEST	= 250,
         // Bytes read or written for each stored column can be more than needed
         SPARE_BYTES		= sizeof(PackedColumn),
+        // This many are saved and compressed together
+        LOWER_ROWS_PER_PART	= 256,
     };
     // Number of columns of a pattern that means "look in nr_if_many"
     static uint const MANY_COLUMNS = UINT16_MAX;
@@ -4565,6 +4611,32 @@ class CountChains {
     int maximum() const { return maximum_; }
     // Hash of all columns, with liberties relative to the best column
     uint64_t signature() const { return signature_; }
+    // Only drop a column if the other one has at least this many liberties more
+    // than needed to cover it. Keeps many more columns if this is not 0
+    void extra_liberties(uint extra_liberties) { extra_liberties_ = extra_liberties; }
+
+    // A board without its liberties
+    struct Board {
+        // False if no group was found. Then this is a board with several chains
+        // that together have the wanted number of liberties
+        bool is_one_group;
+        // The stones in each board column. Empty if no column at the right edge
+        // has the wanted number of liberties
+        std::vector<Pattern> columns;
+    };
+    // From the empty board on save what is needed to find boards up to the given
+    // width. This goes to a file without a name in the directory, or to memory if
+    // directory is empty. wanted_liberties has the number of liberties the boards
+    // must have for width 1, 2, ... Widths that are not in there get the maximum
+    void save_for_boards(std::string const& directory, uint width,
+                         std::vector<int> const& wanted_liberties);
+    // Find a board with the wanted number of liberties for each of these widths.
+    // Must be called after adding all these board columns, and only once
+    std::vector<Board> find_boards(std::vector<uint> const& widths);
+    // Highest number of bytes that were saved at the same time for find_boards()
+    size_t peak_saved_bytes() const { return peak_saved_bytes_; }
+    static bool compresses_saved_columns();
+
     // Copies all columns of one pattern, bytes_per_column() for each, with
     // liberties relative to the best column
     void copy_columns(char* destination, Pattern pattern) const COLD;
@@ -4602,6 +4674,66 @@ class CountChains {
         // Defined outside the class so it is not an inline function: nothing
         // speed critical calls it, the compiler may call it or inline it
         ~ColumnSet();
+    };
+    // A file that is gone when the program stops, however that happens
+    class NamelessFile {
+      public:
+        // In memory if directory is empty
+        NamelessFile(std::string const& directory);
+        ~NamelessFile() { close(fd_); }
+        NamelessFile(NamelessFile const&) = delete;
+        NamelessFile& operator=(NamelessFile const&) = delete;
+
+        void write(char const* bytes, size_t nr_bytes, size_t offset);
+        void read(char* bytes, size_t nr_bytes, size_t offset) const;
+
+      private:
+        std::string place_;
+        int fd_;
+    };
+    // A ColumnSet in the file
+    struct SavedColumnSet {
+        // The columns of LOWER_ROWS_PER_PART lower_rows
+        struct Part {
+            size_t offset, nr_bytes;
+            // Different from nr_bytes if the part is compressed
+            size_t nr_uncompressed_bytes;
+        };
+        std::vector<Part> parts;
+        // How many steps were done since the empty board
+        size_t nr_steps;
+        // Where its first part can be in the file
+        size_t begin_offset;
+    };
+    // A column and the board at the right of it
+    struct RightPart {
+        Pattern pattern;
+        PackedColumn column;
+        // For each row of the front 0 if there is no stone, otherwise a number.
+        // Stones that are connected by the stones at the right have the same
+        // number
+        std::array<uint8_t, MAX_HEIGHT> chain_nrs;
+        // The stones in each board column, only for the known points
+        std::array<Pattern, MAX_HEIGHT> board;
+
+        bool operator<(RightPart const& other) const {
+            return
+                std::tie(      pattern,       column,       chain_nrs,       board) <
+                std::tie(other.pattern, other.column, other.chain_nrs, other.board);
+        }
+        bool has_same_front(RightPart const& other) const {
+            return
+                std::tie(      pattern,       column,       chain_nrs) ==
+                std::tie(other.pattern, other.column, other.chain_nrs);
+        }
+    };
+    // The search for a board of one width
+    struct BoardSearch {
+        uint width;
+        // False once it is known that there is no single group. Then any board is
+        // good and there is only one right part
+        bool one_group;
+        std::vector<RightPart> right_parts;
     };
     // Runs functions on all threads
     class Workers {
@@ -4792,6 +4924,29 @@ class CountChains {
     void fill_drop_table() HOT;
     // Uses the drop table
     void drop_covered_by_more_stones(bool board_column_done) HOT;
+    // Add a pair of points and drop columns
+    void do_step(size_t pair_nr);
+
+    // nr_steps is the number of steps done since the empty board
+    void save_columns(size_t nr_steps);
+    // Make the last saved column set the current one
+    void load_saved_columns();
+    void forget_last_saved_columns();
+    // The columns with 1 chain and this number of liberties at the right edge
+    std::vector<RightPart> right_edge_parts(int liberties);
+    RightPart upside_down_right_part(RightPart const& right_part) const;
+    // Go from the front after adding point to the front before that, which has
+    // this pattern. Returns false if the board can't become a single group
+    bool remove_point(Point const& point, bool has_stone, Pattern pattern,
+                      std::array<uint8_t, MAX_HEIGHT>& chain_nrs) const;
+    // Add the right parts for the columns in columns_ that become right_part by
+    // adding pair in the given board column.
+    void find_previous(PointPair const& pair, uint board_column,
+                       uint lost_shortfall, bool one_group,
+                       RightPart const& right_part,
+                       std::vector<RightPart>& previous) const;
+    // Move all searches one step back, to the front of columns_
+    void go_back(std::vector<BoardSearch>& searches, size_t step);
 
     int const height_;
     size_t const nr_patterns_;
@@ -4822,6 +4977,21 @@ class CountChains {
     int nr_points_done_;
     int maximum_;
     uint64_t signature_;
+    uint extra_liberties_ = 0;
+
+    // Board columns up to this width are saved for find_boards()
+    uint save_width_;
+    size_t save_interval_;
+    std::unique_ptr<NamelessFile> file_;
+    // The last one is always at the end of the used part of the file
+    std::vector<SavedColumnSet> saved_column_sets_;
+    std::atomic<size_t> end_offset_;
+    size_t peak_saved_bytes_ = 0;
+    // Index is the number of steps since the empty board
+    std::vector<int> reference_liberties_after_;
+    // Index is the width - 1
+    std::vector<int> wanted_liberties_;
+    std::vector<std::vector<RightPart>> right_edge_by_width_;
 
     // For each pattern one byte for every number of chains. That byte is about
     // the columns with these stones or more that are good enough to cover a
@@ -4957,6 +5127,7 @@ void CountChains::clear() {
     }
 
     width_ = 0;
+    save_width_ = 0;
     nr_points_done_ = 0;
     maximum_ = -1;
     signature_ = 0;
@@ -5267,7 +5438,7 @@ bool CountChains::covers(PackedColumn f, PackedColumn g) const {
     uint nr_chains_f = nr_chains_of(f);
     // Both have the same stones, so only the joins of F can connect runs of G
     return
-        shortfall(f) + __builtin_popcount(closed_points(f) & ~g) <= shortfall(g) &&
+        shortfall(f) + __builtin_popcount(closed_points(f) & ~g) + extra_liberties_ <= shortfall(g) &&
         nr_chains_f &&
         (nr_chains_f == 1 ||
          nr_chains_f + __builtin_popcount(joins(f) & ~joins(g)) <= nr_chains_of(g));
@@ -5282,7 +5453,7 @@ void CountChains::drop_covered_by_same_pattern(PackedColumns& columns) const {
     for (auto column: columns) {
         if (nr_chains_of(column)) {
             auto* f = begin;
-            while (f != end && !covers(*f, column)) ++f;
+            while (f != end && *f != column && !covers(*f, column)) ++f;
             if (f != end) continue;
         }
         *end++ = column;
@@ -5630,7 +5801,7 @@ void CountChains::drop_covered_by_more_stones(bool board_column_done) {
                             uint nr_chains = nr_chains_of(column);
                             if (nr_chains) {
                                 uint closeness = closeness_to_best[std::min<uint>(nr_chains, DROP_TABLE_CHAIN_COUNTS-1)];
-                                if (closeness && CLOSENESS_OF_BEST - closeness + nr_open_points(column) <= shortfall(column) - min_shortfall_)
+                                if (closeness && CLOSENESS_OF_BEST - closeness + nr_open_points(column) + extra_liberties_ <= shortfall(column) - min_shortfall_)
                                     continue;
                             } else if (drop_empty_board) continue;
                             finished_columns.emplace_back(column - packed_min_shortfall);
@@ -5670,17 +5841,515 @@ void CountChains::drop_covered_by_more_stones(bool board_column_done) {
     }
 }
 
+void CountChains::do_step(size_t pair_nr) {
+    auto const& pair = point_pairs_[pair_nr];
+    add_point_pair(pair);
+    fill_drop_table();
+    nr_points_done_ += pair.points.size();
+    drop_covered_by_more_stones(nr_points_done_ == height_);
+}
+
 void CountChains::add_board_column() try {
     ++width_;
     nr_points_done_ = 0;
-    for (auto const& pair: point_pairs_) {
-        add_point_pair(pair);
-        fill_drop_table();
-        nr_points_done_ += pair.points.size();
-        drop_covered_by_more_stones(nr_points_done_ == height_);
+    for (size_t pair_nr = 0; pair_nr < point_pairs_.size(); ++pair_nr) {
+        if (width_ <= save_width_) {
+            size_t nr_steps = (width_-1) * point_pairs_.size() + pair_nr;
+            if (nr_steps % save_interval_ == 0) save_columns(nr_steps);
+        }
+        do_step(pair_nr);
+        if (width_ <= save_width_)
+            reference_liberties_after_.emplace_back(reference_liberties_);
     }
+    if (width_ <= save_width_)
+        right_edge_by_width_.emplace_back
+            (right_edge_parts(width_ <= wanted_liberties_.size() ? wanted_liberties_[width_-1] : maximum_));
 } catch(std::bad_alloc const&) {
     throw std::runtime_error("Not enough memory at " + board_position());
+}
+
+/* ========================================================================= */
+
+CountChains::NamelessFile::NamelessFile(std::string const& directory) {
+    if (directory.empty()) {
+        place_ = "in memory";
+#ifdef MFD_CLOEXEC
+        fd_ = memfd_create("count_liberties", MFD_CLOEXEC);
+#else /* MFD_CLOEXEC */
+        fd_ = -1;
+        errno = ENOSYS;
+#endif /* MFD_CLOEXEC */
+    } else {
+        place_ = "in directory '" + directory + "'";
+        std::string name = directory + "/count_liberties_XXXXXX";
+        fd_ = mkostemp(&name[0], O_CLOEXEC);
+        if (fd_ >= 0 && unlink(name.c_str())) {
+            int unlink_errno = errno;
+            close(fd_);
+            throw std::system_error(unlink_errno, std::system_category(), "Could not remove the name of file '" + name + "'");
+        }
+    }
+    if (fd_ < 0)
+        throw std::system_error(errno, std::system_category(), "Could not create a file " + place_);
+}
+
+void CountChains::NamelessFile::write(char const* bytes, size_t nr_bytes, size_t offset) {
+    while (nr_bytes) {
+        ssize_t nr_written = pwrite(fd_, bytes, nr_bytes, offset);
+        if (nr_written < 0) {
+            if (errno == EINTR) continue;
+            throw std::system_error(errno, std::system_category(), "Could not save columns " + place_ + " after " + std::to_string(offset / 1000000) + " MB");
+        }
+        bytes    += nr_written;
+        nr_bytes -= nr_written;
+        offset   += nr_written;
+    }
+}
+
+void CountChains::NamelessFile::read(char* bytes, size_t nr_bytes, size_t offset) const {
+    while (nr_bytes) {
+        ssize_t nr_read = pread(fd_, bytes, nr_bytes, offset);
+        if (nr_read < 0) {
+            if (errno == EINTR) continue;
+            throw std::system_error(errno, std::system_category(), "Could not read the columns that were saved " + place_);
+        }
+        if (nr_read == 0)
+            throw std::runtime_error("Saved columns are missing " + place_);
+        bytes    += nr_read;
+        nr_bytes -= nr_read;
+        offset   += nr_read;
+    }
+}
+
+bool CountChains::compresses_saved_columns() {
+#ifdef HAVE_ZSTD
+    return true;
+#else /* HAVE_ZSTD */
+    return false;
+#endif /* HAVE_ZSTD */
+}
+
+/* A saved part has for its lower_rows, in the order of
+   lower_rows_in_release_order_:
+     - for each pattern nr_by_pattern
+     - for each pattern with MANY_COLUMNS nr_if_many
+     - all columns
+*/
+void CountChains::save_columns(size_t nr_steps) {
+    saved_column_sets_.emplace_back();
+    auto& saved = saved_column_sets_.back();
+    saved.nr_steps = nr_steps;
+    saved.begin_offset = end_offset_;
+    saved.parts.resize((nr_lower_rows() + LOWER_ROWS_PER_PART-1) / LOWER_ROWS_PER_PART);
+    std::atomic<size_t> next_part{0};
+    workers_.run([&](uint) {
+        std::vector<char> uncompressed;
+        auto append = [&](void const* bytes, size_t nr_bytes) {
+            auto begin = static_cast<char const *>(bytes);
+            uncompressed.insert(uncompressed.end(), begin, begin + nr_bytes);
+        };
+#ifdef HAVE_ZSTD
+        std::vector<char> compressed;
+        std::unique_ptr<ZSTD_CCtx, size_t (*)(ZSTD_CCtx*)> compressor{ZSTD_createCCtx(), ZSTD_freeCCtx};
+        if (!compressor) throw std::bad_alloc();
+#endif /* HAVE_ZSTD */
+        while (true) {
+            size_t part_nr = next_part++;
+            if (part_nr >= saved.parts.size()) break;
+            size_t begin = part_nr * LOWER_ROWS_PER_PART;
+            size_t end   = std::min<size_t>(begin + LOWER_ROWS_PER_PART, nr_lower_rows());
+
+            uncompressed.clear();
+            for (size_t i = begin; i < end; ++i)
+                append(&columns_.nr_by_pattern[lower_rows_in_release_order_[i] * NR_TOP_ROWS_PATTERNS],
+                       nr_top_rows_patterns() * sizeof(columns_.nr_by_pattern[0]));
+            for (size_t i = begin; i < end; ++i)
+                for (size_t top_rows = 0; top_rows < nr_top_rows_patterns(); ++top_rows) {
+                    Pattern pattern = lower_rows_in_release_order_[i] * NR_TOP_ROWS_PATTERNS + top_rows;
+                    if (columns_.nr_by_pattern[pattern] == MANY_COLUMNS) {
+                        size_t nr_pattern_columns = nr_columns(pattern);
+                        append(&nr_pattern_columns, sizeof(nr_pattern_columns));
+                    }
+                }
+            for (size_t i = begin; i < end; ++i) {
+                size_t lower_rows = lower_rows_in_release_order_[i];
+                size_t nr_lower_rows_columns = 0;
+                for (size_t top_rows = 0; top_rows < nr_top_rows_patterns(); ++top_rows)
+                    nr_lower_rows_columns += nr_columns(lower_rows * NR_TOP_ROWS_PATTERNS + top_rows);
+                if (nr_lower_rows_columns)
+                    append(columns_.by_lower_rows[lower_rows], nr_lower_rows_columns * column_bytes_);
+            }
+
+            auto& part = saved.parts[part_nr];
+            part.nr_uncompressed_bytes = part.nr_bytes = uncompressed.size();
+            char const* bytes = uncompressed.data();
+#ifdef HAVE_ZSTD
+            compressed.resize(ZSTD_compressBound(uncompressed.size()));
+            size_t nr_compressed_bytes =
+                ZSTD_compressCCtx(compressor.get(),
+                                  compressed.data(), compressed.size(),
+                                  uncompressed.data(), uncompressed.size(), 1);
+            if (ZSTD_isError(nr_compressed_bytes))
+                throw std::runtime_error(std::string{"Could not compress columns: "} + ZSTD_getErrorName(nr_compressed_bytes));
+            if (nr_compressed_bytes < part.nr_bytes) {
+                part.nr_bytes = nr_compressed_bytes;
+                bytes = compressed.data();
+            }
+#endif /* HAVE_ZSTD */
+            part.offset = end_offset_.fetch_add(part.nr_bytes);
+            file_->write(bytes, part.nr_bytes, part.offset);
+        }
+    });
+    peak_saved_bytes_ = std::max<size_t>(peak_saved_bytes_, end_offset_);
+}
+
+void CountChains::load_saved_columns() {
+    auto const& saved = saved_column_sets_.back();
+    for (auto& columns: columns_.by_lower_rows) release_columns(columns);
+    columns_.nr_if_many.clear();
+    std::atomic<size_t> next_part{0}, nr_loaded{0};
+    workers_.run([&](uint thread_nr) {
+        auto& being_made = being_made_by_thread_[thread_nr];
+        std::vector<char> uncompressed;
+#ifdef HAVE_ZSTD
+        std::vector<char> compressed;
+        std::unique_ptr<ZSTD_DCtx, size_t (*)(ZSTD_DCtx*)> decompressor{ZSTD_createDCtx(), ZSTD_freeDCtx};
+        if (!decompressor) throw std::bad_alloc();
+#endif /* HAVE_ZSTD */
+        while (true) {
+            size_t part_nr = next_part++;
+            if (part_nr >= saved.parts.size()) break;
+            auto const& part = saved.parts[part_nr];
+            size_t begin = part_nr * LOWER_ROWS_PER_PART;
+            size_t end   = std::min<size_t>(begin + LOWER_ROWS_PER_PART, nr_lower_rows());
+
+            uncompressed.resize(part.nr_uncompressed_bytes);
+#ifdef HAVE_ZSTD
+            if (part.nr_bytes != part.nr_uncompressed_bytes) {
+                compressed.resize(part.nr_bytes);
+                file_->read(compressed.data(), compressed.size(), part.offset);
+                size_t nr_bytes =
+                    ZSTD_decompressDCtx(decompressor.get(),
+                                        uncompressed.data(), uncompressed.size(),
+                                        compressed.data(), compressed.size());
+                if (nr_bytes != uncompressed.size())
+                    throw std::runtime_error("Saved columns are damaged");
+            } else
+#endif /* HAVE_ZSTD */
+                file_->read(uncompressed.data(), uncompressed.size(), part.offset);
+
+            char const* next_byte = uncompressed.data();
+            auto extract = [&](void* bytes, size_t nr_bytes) {
+                std::memcpy(bytes, next_byte, nr_bytes);
+                next_byte += nr_bytes;
+            };
+            for (size_t i = begin; i < end; ++i)
+                extract(&columns_.nr_by_pattern[lower_rows_in_release_order_[i] * NR_TOP_ROWS_PATTERNS],
+                        nr_top_rows_patterns() * sizeof(columns_.nr_by_pattern[0]));
+            // How many columns there are for each of the lower_rows
+            std::array<size_t, LOWER_ROWS_PER_PART> nr_lower_rows_columns;
+            for (size_t i = begin; i < end; ++i) {
+                nr_lower_rows_columns[i-begin] = 0;
+                for (size_t top_rows = 0; top_rows < nr_top_rows_patterns(); ++top_rows) {
+                    Pattern pattern = lower_rows_in_release_order_[i] * NR_TOP_ROWS_PATTERNS + top_rows;
+                    size_t nr_pattern_columns = columns_.nr_by_pattern[pattern];
+                    if (nr_pattern_columns == MANY_COLUMNS) {
+                        extract(&nr_pattern_columns, sizeof(nr_pattern_columns));
+                        std::unique_lock<std::mutex> lock{mutex_};
+                        columns_.nr_if_many[pattern] = nr_pattern_columns;
+                    }
+                    nr_lower_rows_columns[i-begin] += nr_pattern_columns;
+                }
+            }
+            for (size_t i = begin; i < end; ++i) {
+                size_t nr_bytes = nr_lower_rows_columns[i-begin] * column_bytes_;
+                if (!nr_bytes) continue;
+                char* columns = reserve_column_memory(being_made, nr_bytes);
+                columns_.by_lower_rows[lower_rows_in_release_order_[i]] = columns;
+                extract(columns, nr_bytes);
+                nr_loaded += nr_lower_rows_columns[i-begin];
+            }
+        }
+        stop_filling_column_memory(being_made);
+    });
+    nr_columns_ = nr_loaded;
+    size_t pair_nr = saved.nr_steps % point_pairs_.size();
+    // The width includes a board column that is not finished yet
+    width_ = saved.nr_steps / point_pairs_.size() + 1;
+    nr_points_done_ = 2 * pair_nr;
+    reference_liberties_ = reference_liberties_after_[saved.nr_steps];
+    min_shortfall_ = 0;
+}
+
+void CountChains::forget_last_saved_columns() {
+    end_offset_ = saved_column_sets_.back().begin_offset;
+    saved_column_sets_.pop_back();
+}
+
+/* ========================================================================= */
+
+void CountChains::save_for_boards(std::string const& directory, uint width,
+                                  std::vector<int> const& wanted_liberties) {
+    if (width_) throw std::logic_error("There already are board columns");
+    if (width > MAX_HEIGHT)
+        throw std::out_of_range("Cannot make boards wider than " + std::to_string(MAX_HEIGHT));
+    file_.reset(new NamelessFile{directory});
+    save_width_ = width;
+    size_t nr_steps = width * point_pairs_.size();
+    save_interval_ = 1;
+    while (save_interval_ * save_interval_ < nr_steps) ++save_interval_;
+    saved_column_sets_.clear();
+    end_offset_ = 0;
+    peak_saved_bytes_ = 0;
+    reference_liberties_after_.assign(1, reference_liberties_);
+    wanted_liberties_ = wanted_liberties;
+    right_edge_by_width_.clear();
+}
+
+auto CountChains::right_edge_parts(int liberties) -> std::vector<RightPart> {
+    std::vector<RightPart> right_parts;
+    if (liberties < 0 || liberties > reference_liberties_) return right_parts;
+    uint wanted_shortfall = reference_liberties_ - liberties;
+    std::atomic<size_t> next_pattern{0};
+    size_t const PATTERNS_AT_ONCE = 1024;
+    workers_.run([&](uint) {
+        PackedColumns columns;
+        while (true) {
+            size_t pattern = next_pattern.fetch_add(PATTERNS_AT_ONCE);
+            if (pattern >= nr_patterns_) break;
+            size_t end = std::min(pattern + PATTERNS_AT_ONCE, nr_patterns_);
+            for (; pattern < end; ++pattern) {
+                if (!columns_.nr_by_pattern[pattern]) continue;
+                columns.clear();
+                load_columns(pattern, columns);
+                for (auto column: columns) {
+                    if (nr_chains_of(column) != 1 || shortfall(column) != wanted_shortfall) continue;
+                    RightPart right_part;
+                    right_part.pattern = pattern;
+                    right_part.column  = column;
+                    right_part.board.fill(0);
+                    // There is nothing at the right that connects stones
+                    right_part.chain_nrs.fill(0);
+                    uint8_t nr_chains = 0;
+                    for (int row = 0; row < height_; ++row)
+                        if (pattern >> row & 1) right_part.chain_nrs[row] = ++nr_chains;
+                    std::unique_lock<std::mutex> lock{mutex_};
+                    right_parts.emplace_back(right_part);
+                }
+            }
+        }
+    });
+    return right_parts;
+}
+
+auto CountChains::upside_down_right_part(RightPart const& right_part) const -> RightPart {
+    RightPart flipped = right_part;
+    flipped.pattern = upside_down(right_part.pattern);
+    flipped.column  = upside_down_column(right_part.column);
+    std::reverse(flipped.chain_nrs.begin(), flipped.chain_nrs.begin() + height_);
+    for (auto& stones: flipped.board) stones = upside_down(stones);
+    return flipped;
+}
+
+bool CountChains::remove_point(Point const& point, bool has_stone, Pattern pattern,
+                               std::array<uint8_t, MAX_HEIGHT>& chain_nrs) const {
+    // Different from all numbers that are in use
+    uint8_t const LEFT_STONE = MAX_HEIGHT+1, CONNECTED = MAX_HEIGHT+2;
+
+    auto const removed_nr = chain_nrs[point.row];
+    chain_nrs[point.row] = pattern & point.stone ? LEFT_STONE : 0;
+    bool can_be_one_group = true;
+    if (has_stone) {
+        std::array<bool, MAX_HEIGHT+3> is_connected{};
+        is_connected[removed_nr] = true;
+        for (int row = std::max(point.row-1, 0); row <= std::min(point.row+1, height_-1); ++row)
+            if (pattern & point.neighbours & static_cast<Pattern>(1) << row)
+                is_connected[chain_nrs[row]] = true;
+        bool has_connection = false;
+        for (int row = 0; row < height_; ++row)
+            if (chain_nrs[row] && is_connected[chain_nrs[row]]) {
+                chain_nrs[row] = CONNECTED;
+                has_connection = true;
+            }
+        can_be_one_group = has_connection || !pattern;
+    }
+    // Number the chains from top to bottom
+    std::array<uint8_t, MAX_HEIGHT+3> new_nrs{};
+    uint8_t nr_chains = 0;
+    for (int row = 0; row < height_; ++row)
+        if (chain_nrs[row]) {
+            auto& new_nr = new_nrs[chain_nrs[row]];
+            if (!new_nr) new_nr = ++nr_chains;
+            chain_nrs[row] = new_nr;
+        }
+    return can_be_one_group;
+}
+
+void CountChains::find_previous(PointPair const& pair, uint board_column,
+                                uint lost_shortfall, bool one_group,
+                                RightPart const& right_part,
+                                std::vector<RightPart>& previous) const {
+    uint const nr_points = pair.points.size();
+    Point const& first = pair.points[0];
+    Point const& last  = pair.points[nr_points-1];
+    PackedColumns columns, before, after_first, after_last;
+
+    // What the points of the pair can't change
+    PackedColumn same_bits = all_rows_;
+    for (auto const& point: pair.points) same_bits &= ~static_cast<PackedColumn>(point.neighbours);
+
+    auto add_point = [&](Point const& point, Pattern pattern, bool has_stone,
+                         PackedColumns const& columns_before, PackedColumns& columns_after) {
+        columns_after.clear();
+        if (has_stone)
+            add_stone(point, pattern, columns_before, columns_after);
+        else
+            add_empty(point, pattern, columns_before, columns_after);
+    };
+
+    RightPart const flipped = upside_down_right_part(right_part);
+    for (auto wanted: {&right_part, &flipped}) {
+        if (wanted == &flipped && flipped.has_same_front(right_part)) break;
+        PackedColumn const wanted_column = wanted->column + pack(0, 0, 0, lost_shortfall);
+        Pattern const new_stones = wanted->pattern & pair.stones;
+        bool const first_stone = new_stones & first.stone;
+        bool const last_stone  = new_stones & last.stone;
+        for (uint pair_stones = 0; pair_stones < 1U << nr_points; ++pair_stones) {
+            Pattern pattern = wanted->pattern & ~pair.stones;
+            for (uint i=0; i<nr_points; ++i)
+                if (pair_stones >> i & 1) pattern |= pair.points[i].stone;
+            if (!is_stored(pattern) || !columns_.nr_by_pattern[pattern]) continue;
+            Pattern const pattern_after_first = (pattern & ~first.stone) | (wanted->pattern & first.stone);
+
+            // The connections do not depend on the column
+            auto chain_nrs = wanted->chain_nrs;
+            bool can_be_one_group = true;
+            if (nr_points == 2)
+                can_be_one_group = remove_point(last, last_stone, pattern_after_first, chain_nrs);
+            can_be_one_group = remove_point(first, first_stone, pattern, chain_nrs) && can_be_one_group;
+            if (one_group && !can_be_one_group) continue;
+
+            columns.clear();
+            load_columns(pattern, columns);
+            for (auto column: columns) {
+                if ((column ^ wanted_column) & same_bits ||
+                    shortfall(column) > shortfall(wanted_column)) continue;
+                before.assign(1, column);
+                add_point(first, pattern, first_stone, before, after_first);
+                if (nr_points == 2)
+                    add_point(last, pattern_after_first, last_stone, after_first, after_last);
+                else
+                    std::swap(after_first, after_last);
+                if (std::find(after_last.begin(), after_last.end(), wanted_column) == after_last.end()) continue;
+                previous.emplace_back(*wanted);
+                auto& found = previous.back();
+                found.pattern   = pattern;
+                found.column    = column;
+                found.chain_nrs = chain_nrs;
+                found.board[board_column] |= new_stones;
+                if (!one_group) return;
+            }
+        }
+    }
+}
+
+void CountChains::go_back(std::vector<BoardSearch>& searches, size_t step) {
+    auto const& pair = point_pairs_[step % point_pairs_.size()];
+    uint const board_column = step / point_pairs_.size();
+    // The best column after a step has shortfall 0. This is how much was
+    // subtracted for that
+    int lost_shortfall = reference_liberties_after_[step] - reference_liberties_after_[step+1];
+    for (auto const& point: pair.points) lost_shortfall += point.max_new_liberties;
+
+    for (auto& search: searches) {
+        if (search.right_parts.empty()) continue;
+        std::vector<RightPart> all_previous;
+        while (true) {
+            std::atomic<size_t> next_right_part{0};
+            workers_.run([&](uint) {
+                std::vector<RightPart> previous;
+                while (true) {
+                    size_t i = next_right_part++;
+                    if (i >= search.right_parts.size()) break;
+                    find_previous(pair, board_column, lost_shortfall, search.one_group,
+                                  search.right_parts[i], previous);
+                }
+                std::unique_lock<std::mutex> lock{mutex_};
+                all_previous.insert(all_previous.end(), previous.begin(), previous.end());
+            });
+            if (!all_previous.empty()) break;
+            if (!search.one_group)
+                throw std::logic_error("Could not find a previous column at " + board_position());
+            search.one_group = false;
+            search.right_parts.resize(1);
+        }
+        // Sorted, so the result does not depend on the order of the threads
+        std::sort(all_previous.begin(), all_previous.end());
+        auto end = std::unique(all_previous.begin(), all_previous.end(),
+                               [](RightPart const& a, RightPart const& b) { return a.has_same_front(b); });
+        search.right_parts.assign(all_previous.begin(), end);
+    }
+}
+
+auto CountChains::find_boards(std::vector<uint> const& widths) -> std::vector<Board> {
+    uint max_width = 0;
+    for (auto width: widths) {
+        if (width < 1 || width > right_edge_by_width_.size())
+            throw std::out_of_range("Nothing was saved for a board of width " + std::to_string(width));
+        max_width = std::max(max_width, width);
+    }
+    clear();
+
+    std::vector<BoardSearch> searches;
+    // The searches are at the columns after this many steps
+    size_t nr_steps = max_width * point_pairs_.size();
+    while (nr_steps) {
+        while (saved_column_sets_.back().nr_steps >= nr_steps) forget_last_saved_columns();
+        size_t const first_nr_steps = saved_column_sets_.back().nr_steps;
+        load_saved_columns();
+        // Calculate and save the columns between this saved set and the searches
+        for (size_t step = first_nr_steps; step+1 < nr_steps; ++step) {
+            // The first one is already saved
+            if (step > first_nr_steps) save_columns(step);
+            size_t pair_nr = step % point_pairs_.size();
+            do_step(pair_nr);
+            if (pair_nr == point_pairs_.size()-1) {
+                ++width_;
+                nr_points_done_ = 0;
+            }
+        }
+        // The last calculated columns are not saved, but these are used first
+        bool is_loaded = true;
+        while (nr_steps > first_nr_steps) {
+            for (auto width: widths)
+                if (width * point_pairs_.size() == nr_steps)
+                    searches.emplace_back(BoardSearch{width, true, right_edge_by_width_[width-1]});
+            --nr_steps;
+            if (!is_loaded) {
+                while (saved_column_sets_.back().nr_steps > nr_steps) forget_last_saved_columns();
+                load_saved_columns();
+            }
+            is_loaded = false;
+            go_back(searches, nr_steps);
+        }
+    }
+    forget_last_saved_columns();
+    file_.reset();
+    clear();
+
+    std::vector<Board> boards;
+    for (auto width: widths)
+        for (auto const& search: searches)
+            if (search.width == width) {
+                if (search.right_parts.empty()) {
+                    boards.emplace_back(Board{false, {}});
+                    break;
+                }
+                auto const& board = search.right_parts[0].board;
+                boards.emplace_back(Board{search.one_group, std::vector<Pattern>(board.begin(), board.begin() + width)});
+                break;
+            }
+    return boards;
 }
 
 /* ========================================================================= */
@@ -6558,6 +7227,61 @@ CountChains::maximum()
 
 UV
 CountChains::signature()
+
+void
+CountChains::extra_liberties(unsigned int extra_liberties)
+
+# Arguments after the width are the wanted number of liberties for width 1, 2, ...
+void
+CountChains::save_for_boards(std::string directory, unsigned int width, ...)
+  CODE:
+    try {
+        std::vector<int> wanted_liberties;
+        for (I32 i = 3; i < items; ++i) wanted_liberties.emplace_back(SvIV(ST(i)));
+        THIS->save_for_boards(directory, width, wanted_liberties);
+    } catch(std::exception &e) {
+        croak("save_for_boards: %s", e.what());
+    } catch(...) {
+        croak("Unknown exception");
+    }
+
+# Arguments are board widths. Returns for each an array reference with first a
+# boolean that is true if the board is one group, then for each board column a
+# number with bit 0 set if there is a stone in the top row, and so on
+void
+CountChains::find_boards(...)
+  PREINIT:
+    std::vector<CountChains::Board> boards;
+  PPCODE:
+    try {
+        std::vector<uint> widths;
+        for (I32 i = 1; i < items; ++i) widths.emplace_back(SvUV(ST(i)));
+        boards = THIS->find_boards(widths);
+    } catch(std::bad_alloc const&) {
+        croak("find_boards: Not enough memory");
+    } catch(std::exception &e) {
+        croak("find_boards: %s", e.what());
+    } catch(...) {
+        croak("Unknown exception");
+    }
+    EXTEND(SP, static_cast<SSize_t>(boards.size()));
+    for (auto const& board: boards) {
+        AV* board_av = newAV();
+        PUSHs(sv_2mortal(newRV_noinc(reinterpret_cast<SV *>(board_av))));
+        av_push(board_av, newSViv(board.is_one_group));
+        for (auto stones: board.columns) av_push(board_av, newSVuv(stones));
+    }
+
+UV
+CountChains::peak_saved_bytes()
+
+static bool
+CountChains::compresses_saved_columns()
+  CODE:
+    PERL_UNUSED_VAR(CLASS);
+    RETVAL = CountChains::compresses_saved_columns();
+  OUTPUT:
+    RETVAL
 
 static UV
 CountChains::max_height()
