@@ -4520,24 +4520,63 @@ CountLiberties::~CountLiberties() {
 
     chains + joins = runs
 
+ Proof that such a column F, here with the stone on the top row, is never good for
+ the front X of a group H that follows the rules:
+
+   - Connect the chains of X that have stones in the same run of F, where runs
+     connected by a join count as one run. So F has "runs - joins" of these runs.
+     Suppose F is good for X. Then at least chains(F) = runs - joins chains of X
+     are left.
+   - Each of these has a stone in the front, which is also a stone of F. Two of
+     them never have a stone in the same run. So each run has exactly one of them.
+   - The stone on the top row is a run, since the point below it is empty. So one
+     of the chains of X has that stone as its only stone in the front.
+   - The point below it is also empty in X and is already in the newest board
+     column. So only a stone at its right can still connect that chain, and by rule
+     A H has none there.
+   - F has more than one chain, so X has other chains that never get connected to
+     this one. But H is one group, so this is impossible.
+
+ The proofs above only need a column that is good for the front of a group that
+ follows the rules, at every point. F is not one of these, so dropping it changes
+ nothing. This does not use the number of liberties, so it also holds if columns
+ are only dropped for others that have liberties to spare. The bottom row is the
+ same upside down.
+
  How covered columns are found. Columns with the same pattern are compared with
  each other while making them. After that every column G is compared with the
- columns F whose pattern has exactly one stone more. F may be dropped too, but only
- for a column with still more stones. Nothing has more stones than all rows, so in
- the end there always is a column that stays. A column that is only covered by
- columns with 2 or more extra stones is not found. That is always safe, and there
- are few of these.
+ columns F whose pattern has exactly one stone more. This only uses the rule given
+ above for when F covers G, so it is correct if there always is a column that
+ stays:
 
- Most of these comparisons can be skipped. Since at least open(G) - open(F) points
- are open in G but not in F, F can only cover G if
+   - A column with the same pattern is only dropped for one that stays in the
+     comparison with that pattern.
+   - After that F may be dropped too, but only for a column with still more
+     stones. There are never more stones than rows, so this ends at a column that
+     stays. If F is good for X with e liberties to spare then so is each column
+     that takes its place, with at least e to spare.
+
+ A column that is only covered by columns with 2 or more extra stones is not found.
+ That is always safe, and there are few of these.
+
+ Most of these comparisons can be skipped. open() is the number of open points. At
+ least open(G) - open(F) points are open in G but not in F, so by 2 F can only
+ cover G if
 
     liberties(F)           >= liberties(G)
     liberties(F) + open(F) >= liberties(G) + open(G)
 
- where open() is the number of open points. For each pattern BestColumns has the
- highest values of the left sides, for different numbers of chains. For one G
- these are compared for all rows where F can have its extra stone at the same
- time. Only the patterns that are good enough in both are really searched.
+ If F must have E liberties more than needed, E is added to both right sides. The
+ first one is made stricter by also adding the points that are open in G and are
+ closed by the extra stone, since these are never open in F. For each pattern
+ BestColumns has the highest values of the left sides for 1, at most 2, at most 3
+ and any number of chains. By 3 F has at most as many chains as G, one less if the
+ extra stone connects the stones above and below it, or 1. So if the best of the
+ columns with that many chains is not good enough then no F with that pattern
+ covers G. A value that does not fit in BestColumns is stored as better than it
+ is, so that never skips an F that covers G. For one G all rows where F can have
+ its extra stone are compared at the same time. Only the patterns that are good
+ enough in both are really searched.
 
  A covered column is first only marked, since it can cover other columns itself.
  When all columns have been compared the marked ones are removed.
@@ -4605,10 +4644,11 @@ CountLiberties::~CountLiberties() {
       it and on which pair of points is added, from the second board column on.
       Making columns, comparing them, only keeping one of a column and its upside
       down version, and extra_liberties(E) with the same E all only use
-      differences in liberties. The rules of PRUNE_SIDES need to know if the point
-      at the left is open, which is a part of each column. Two things are different
-      in the first board column: PRUNE_SIDES does not apply and the empty board is
-      not dropped at the end.
+      differences in liberties. Dropping columns because of a stone on the top or
+      bottom row only uses the stones, chains and joins. The rules of PRUNE_SIDES
+      need to know if the point at the left is open, which is a part of each
+      column. Two things are different in the first board column: PRUNE_SIDES does
+      not apply when putting stones and the empty board is not dropped at the end.
    2. The increase in the liberties of the best column during a step also only
       depends on these.
    3. Let the relative columns at the right edge of widths a and a+p be the same.
