@@ -10,11 +10,13 @@ It needs g++ with OpenMP, nothing else. Perl and the rest of this repository are
 
 | height | time | memory |
 |---|---|---|
-| 21 | 0.4 s | 51 MB |
-| 24 | 2.4 s | 141 MB |
-| 27 | 52 s | 0.7 GB |
+| 21 | 0.1 s | 10 MB |
+| 24 | 0.5 s | 26 MB |
+| 27 | 5 s | 0.12 GB |
+| 30 | 36 s | 0.4 GB |
+| 33 | 8 minutes | 2.3 GB |
 
-(4 cores of a 2.1 GHz Xeon.) Estimate for height 30: 10 minutes and 8 to 10 GB.
+(4 cores of a 2.1 GHz Xeon.) Estimate for height 36: 2 hours and 20 GB.
 
 What it does not do:
 
@@ -93,51 +95,78 @@ It is possible that the column is made by other stones than those of X, and even
 
 ## 4. Cutting a group in two
 
-Cut a group after `i` points. The first part is X. The rest, turned by 180 degrees, is also the start of building a group: call it Y. It has `hn - i` points. Let X have `k` chains and Y `k'`.
+Cut a group after some number of complete board columns. The left part is X. The right part, turned by 180 degrees, is also the start of building a group: call it Y. Let X have `k` chains and Y `k'`.
 
 **Lemma 5.** The waste of the group is `w(X) + w(Y) + cost`, where cost is
 
 - 2 for every contact between a stone of X and a stone of Y above the first `k+k'-1`
 - 1 for every contact between a stone and a liberty of the other part
-- for every open point of X or Y: 2 if no stone of the other part touches it, otherwise the number of these stones minus 1
+- 2 for every open point of X or Y that has no stone of the other part next to it
 
-If a part has no points in some row, the edge of the board takes its place. That costs the same as a liberty: a stone against it costs 1, an open point is not touched by it. The cost is at least 0.
+If Y has no points the edge of the board takes its place. That costs 1 for every stone and 2 for every open point of the front. The cost is at least 0.
 
 *Proof.* A group with `s` stones in X and `s'` in Y has `s-k` + loops of X connections in X, the same for Y, plus the contacts between the parts. That minus `s+s'-1` gives the loops: those of X, those of Y and the number of contacts minus `k+k'-1`. This is at least 0 since connecting `k+k'` chains takes `k+k'-1` contacts. The other terms follow by counting what each point still gets. ∎
 
-Each front point has a horizontal contact with the other part, so there are `h` of them. If the cut is not at the end of a board column there is also one vertical contact, between the newest points of X and Y.
+**Lemma 6.** If the group has a waste below `2h`, then after each number of complete board columns except all of them, X has at most as many chains as its front has series of adjacent stones.
 
-**Lowest cost.** The program only uses the numbers of stones, open points and chains of both fronts, and what their newest points are. The *lowest cost* is the lowest result over all ways to line up two fronts with these numbers. The vertical contact counts as 1 for a stone and a liberty, as a contact between stones for two stones, and as -2 for a stone and an open point, because the 2 that may have been counted for that open point can be wrong. So the lowest cost is never more than the real cost.
+*Proof.* Otherwise some chain has no stone in the front. Nothing can be connected to it anymore, so it is the complete group and there is no stone in the last board column of X, nor to the right of it. Then the last board column of the board and the one before it have no stones. So all `h` points of the last one touch no stone, which is a waste of `2h`. ∎
 
-## 5. The search
+## 5. Looking ahead
 
-Let the *limit* be `D = B/2` rounded down. Then `B - (D+1) <= D`.
+Take a column after some number of points, with waste `w` and `k` chains. Can it still reach the end of a certain later board column, the *target*, with a waste of at most `W`? For a group these two things are true:
 
-**First pass.** Start with the empty board and drop every column with more waste than D. Go on until the set of columns after a board column is the same as it was some number of board columns earlier. The next set only depends on the previous one, so from then on everything repeats and the result is known for every width. Remember for each number of points the lowest waste for each combination of numbers of a front.
+- the points that are added until then waste at most `W - w`;
+- the number of chains at the target is `k`, plus the stones that start a chain, minus the joins. By lemma 6 it is at most the number of series of adjacent stones in the front there.
 
-**Second pass.** Start with the columns of the first pass after `(h-1)/2` board columns, rounded down. After `i` points a column stays if its waste is at most D, or if for some width `n >= h`
+Divide the rows into *strips* of some rows each. Every added point is in one strip, so the waste that is added is the sum over the strips. The same is true for the starts of chains and the joins. And the number of series in the front is at most the sum of the numbers of series in the strips. Define for one strip
 
-    its waste + lowest cost + lowest waste of the first pass after hn-i points <= B
+    room = series of adjacent stones in the strip at the target - starts of chains + joins
 
-(the minimum over all combinations of numbers for the other part). Go on until the columns repeat. From width `h` on the rule is the same for every width, so then the rest is known too. After each board column from width `h` on, check for each column with one chain if the board could end there: that adds 1 waste for each stone and 2 for each open point of the front.
+where the starts and joins are those in that strip until the target. Then the sum of the room of all strips must be at least `k`.
 
-**Theorem.** If that never gives a waste of B or less, no group on a board of height `h` and any width `n >= h` beats the formula.
+For each strip the program calculates tables with the highest room for each number of added points, each pattern of stones, open points and liberties in the strip, and each highest waste `v` in this strip. That goes backwards, starting at the target. It tries everything the next point can be, with the rules of section 3 for that point. What is not known is guessed in the best way:
 
-*Proof.* Suppose there is one. Then there is a lean group with waste at most B. Let `N = hn`. Let `a(i)` be the waste `w` of its first `i` points, and `b(i)` the same after turning the group by 180 degrees. By lemma 5 `a(i) + b(N-i) <= B`. By lemma 4 both never decrease.
+- The point above the first row of a strip is not known (except for the top row of the board). It costs nothing. A stone never starts a chain because of it, and always joins if there also is a stone at its left. An empty point can be open or a liberty, unless the point at its left is a stone.
+- The point below the last row of a strip can be a stone. So when it is added an open point in the last row may become a liberty.
+- A stone between stones at its left and above it can always join. It isn't checked if there is a chain to join with.
 
-*One of the halves wastes little.* Let `j` be the last number of points with `a(j) <= D`, and `j'` the same for `b`. If `j < N` then `a(j+1) >= D+1`, so `b(N-j-1) <= B-(D+1) <= D`, so `j' >= N-j-1`. So `j+j' >= N-1`, which is also true for `j = N`. So `j` or `j'` is at least `(N-1)/2`. The turned group is lean and beats the formula too, so we may assume that this is `j`. Since `N >= h*h` that is at least as far as the start of the second pass.
+So the table never has less room than a real group. The column is dropped if `room(strip 1, v1) + room(strip 2, v2) + ... < k` for every choice of `v1 + v2 + ... = W - w`.
 
-*First pass.* Up to point `j` the first pass always has the column of lemma 3 for this group, because its waste is at most `a(i) <= D`. And after `N-i` points with `i > j` it has the column for the turned group, because its waste is at most `b(N-i) <= b(N-j-1) <= D`.
+**Lemma 7.** Take a lean group with a waste below `2h`, and let X be its part up to the target. If `w(X) <= W` then looking ahead to the target with `W` never drops the columns of lemma 3 for that group.
 
-*Second pass.* It starts with a column for this group. After every next point there is again a column F for it, with a waste of at most `a(i)`. If that waste is at most D the column stays. If not, `a(i) > D`, so `i > j`. Then the first pass has a column for the other part, with a waste of at most `b(N-i)`. The waste of both plus the lowest cost is at most the waste of the group (lemma 5), so at most B, and F stays.
+*Proof.* The waste of such a column is at most that of the points added so far, and the same is true for `X`, where the next points add the same waste to both. So the points until the target add at most `W - w`. These points are one of the possibilities the tables were made with, so with `v1, v2, ...` the waste in each strip the sum of the room is at least `k`. ∎
 
-So after `N` points there is a column with one chain. Its waste plus what the right edge adds is at most the waste of the group, so at most B. ∎
+**Looking ahead to the right edge.** If the target is the last board column, the waste at the edge can be included. In the tables the front at the target then costs 1 for each stone and 2 for each open point. There must be 1 chain at the end, so instead of the number of series the total is 1. Lemma 7 is also true then, with `W` compared with the waste of the complete group. Lemma 6 is not needed for that.
 
-**Upside down.** Turning a column upside down after a complete board column does not change its waste or its numbers. Of the two only one is stored, and both are used to make the next board column. So nothing is lost. It can add columns that were not made before, but extra columns do no harm.
+## 6. The search
+
+Let the *limit* be `D = B/2` rounded down. Then `B - (D+1) <= D`. Let `m = (h-1)/2` rounded down.
+
+**Half boards.** Let `M(c)` be the columns after `c` complete board columns with a waste of at most D. The program makes `M(m)`, starting with the empty board and looking ahead to board column `m` with waste D. So it only has the columns for which that is possible. Then it adds one board column after the other, dropping every column with more waste than D, until some `M(c)` is equal to an earlier one. The next set only depends on the previous one, so from then on everything repeats and `M(c)` is known for every `c >= m`.
+
+**Narrow right side.** For each different `M(c)` with `c >= h-m`: start with these columns, and add `m` more board columns, looking ahead to the right edge with waste B. If any columns with 1 chain are left, boards of width `c+m` may have a group with a waste of at most B.
+
+**Wide right side.** For each different pair of `M(c)` and `M(c')` with `c, c' >= m` and `c+c'+1 >= h`: add one board column to the columns of `M(c)`, dropping those with more waste than B minus the lowest waste in `M(c')`. Combine each result with each column of `M(c')` with a waste of at most `B-(D+1)`, with lemma 5. This gives a waste for boards of width `c+1+c'`.
+
+**Theorem.** If none of this gives a waste of at most B, no group on a board of height `h` and any width `n >= h` beats the formula.
+
+*Proof.* Suppose there is one. Then there is a lean group with waste at most B, which is less than `2h`. Let `a(c)` be the waste `w` of its first `c` board columns, and `b(c)` the same after turning the group by 180 degrees. By lemma 5 `a(c) + b(n-c) <= B`. By lemma 4 both never decrease. If `a(c) <= D` and `m <= c < n`, then `a(m) <= D` too, so by lemma 3 and 7 `M(c)` has a column for this group, with at most waste `a(c)`. In the same way for `b` and the turned group.
+
+Let `c` be the last number of board columns with `a(c) <= D`, and `c'` the same for `b`.
+
+*If c >= n-m*: then `M(n-m)` has a column for this group, and `n-m >= h-m`. By lemma 7, with the right edge as target, the search with a narrow right side keeps a column for it to the end, with a waste of at most B.
+
+*If c' >= n-m*: the same for the turned group, which is lean and beats the formula too.
+
+*Otherwise* `a(c+1) >= D+1`, so `b(n-c-1) <= B-(D+1) <= D`. So `c' >= n-c-1`, and with `c' < n-m` that gives `c >= m`. From `c < n-m` follows `n-c-1 >= m`. So `M(c)` has a column for the first `c` board columns, and `M(n-c-1)` has one with a waste of at most `B-(D+1)` for the last `n-c-1` board columns of the turned group. The search with a wide right side adds the board column between them, which leads to a column with a waste of at most `a(c+1)`. Combined with the other part that gives at most the waste of the group, so at most B. ∎
+
+**Upside down.** A lean group turned upside down is also lean and has the same waste. So after each complete board column in the proof above the program has the columns for both. They are each other's upside down version. Therefore of each column and its upside down version only the one with the lowest number is stored, and the other one is dropped even if that lowest one was never made. Both are used to add the next board column, and for the right part Y of a combination.
+
+**Every width.** The sets `M(c)` repeat from some `c` on. So there are only a few different searches, and each width is covered by some of them.
 
 # Testing
 
 `make test` does two things:
 
-- `prove_liberties --equal` looks for groups with a waste of at most `h+2`, the waste of the formula. It must find exactly that, for every width. So the limits do not lose the best groups.
-- `test_small_boards` takes all groups on some small boards that have the property of lemma 2. It follows each of them point by point through the rules of the program, and compares with loops, edges and liberties counted directly from the stones. It also cuts each group after every point and checks lemma 5 with the lowest cost. And it runs one height with columns of 128 bits, which are normally only used above height 27.
+- `prove_liberties --equal` uses a budget of `h+2`, the waste of the formula, and looks for exactly that waste. It must find it for every width. So the limits and looking ahead do not lose the best groups.
+- `test_small_boards` takes all groups on some small boards that have the property of lemma 2. It follows each of them point by point through the rules of the program, and compares with loops, edges and liberties counted directly from the stones. It cuts each group after every board column and checks lemma 5 and 6. It checks that looking ahead never drops the group if the allowed waste is exactly what the group needs, for every part of the board and with 1 to 4 strips. And it runs one height with columns of 128 bits, which are normally only used above height 27.

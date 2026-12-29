@@ -89,38 +89,80 @@ static Column count_column(Board board, int nr_known, int height) {
     return column;
 }
 
-// Follow the group with the rules of the program. Gives the numbers_index and
-// the waste after every number of points
+// Follow the group with the rules of the program. Gives the column after every
+// number of points
 template <class Tested>
-static std::vector<std::pair<int, int>> follow(Tested const& prover, Board board, int height, int width) {
-    std::vector<std::pair<int, int>> followed(1, std::make_pair(prover.edge_index(), 0));
-    Column column{0, 0, 0, false, 0};
+static std::vector<Column> follow(Tested const& prover, Board board, int height, int width) {
+    std::vector<Column> followed(1, Column{0, 0, 0, false, 0});
     for (int point = 0; point < height * width; ++point) {
-        Column expected = count_column(board, point + 1, height);
+        Column const column = followed.back();
+        Column const expected = count_column(board, point + 1, height);
         bool is_found = false;
-        Column next = column;
         prover.add_point(column, point % height, point < height, [&](Column const& result) {
             if (result.stones    == expected.stones &&
                 result.open      == expected.open &&
                 result.nr_chains == expected.nr_chains &&
                 result.is_joined == expected.is_joined) {
                 is_found = true;
-                next = result;
+                followed.push_back(result);
             }
         });
         check(is_found, "the rules do not allow the next point", height, width, board);
         if (!is_found) return followed;
-        check(next.waste == expected.waste, "wrong waste", height, width, board);
-        check(next.waste >= column.waste, "the waste decreases", height, width, board);
-        column = next;
-        followed.emplace_back(prover.numbers_index(column, point % height), column.waste);
+        check(followed.back().waste == expected.waste, "wrong waste", height, width, board);
+        check(followed.back().waste >= column.waste, "the waste decreases", height, width, board);
     }
     return followed;
+}
+
+// Looking ahead must never drop a real group, if the waste it is allowed is
+// exactly what the group needs until the target
+struct TestedLookAhead {
+    int first_board_column, nr_board_columns;
+    LookAhead::Target target;
+    // Index is the board column
+    std::vector<LookAhead> look_aheads;
+};
+
+static std::vector<TestedLookAhead> all_look_aheads(int height, int width, int most_waste) {
+    std::vector<TestedLookAhead> tested;
+    for (int nr_strips = 1; nr_strips <= std::min(height, 4); ++nr_strips)
+        for (int first = 0; first < width; ++first)
+            for (int last = first + 1; last <= width; ++last)
+                for (auto target: { LookAhead::BETWEEN_COLUMNS, LookAhead::RIGHT_EDGE }) {
+                    if ((target == LookAhead::RIGHT_EDGE) != (last == width)) continue;
+                    LookAhead look_ahead(height, last - first, first == 0, target, most_waste, nr_strips);
+                    tested.push_back(TestedLookAhead{first, last - first, target, {}});
+                    for (int board_column = 0; board_column < last - first; ++board_column) {
+                        look_ahead.go_to(board_column);
+                        tested.back().look_aheads.push_back(look_ahead);
+                    }
+                }
+    return tested;
+}
+
+static void test_look_aheads(std::vector<TestedLookAhead> const& tested, std::vector<Column> const& followed,
+                             int waste, int height, int width, Board board) {
+    for (auto const& look_ahead: tested) {
+        int const first_point = look_ahead.first_board_column * height;
+        int const nr_points = look_ahead.nr_board_columns * height;
+        Column const& at_target = followed[first_point + nr_points];
+        // Lemma 6 is not true for groups that waste more
+        if (look_ahead.target == LookAhead::BETWEEN_COLUMNS &&
+            at_target.nr_chains > count_runs(at_target.stones)) continue;
+        int const needed = look_ahead.target == LookAhead::RIGHT_EDGE ? waste : at_target.waste;
+        for (int point = 0; point < nr_points; ++point)
+            check(look_ahead.look_aheads[point / height].can_finish
+                  (followed[first_point + point + 1], point % height, needed),
+                  "looking ahead drops a real group", height, width, board);
+    }
 }
 
 static void test_board_size(int height, int width) {
     int const nr_points = height * width;
     Prover<uint64_t> const prover(height, true, true);
+    // More than any group on these boards can waste
+    std::vector<TestedLookAhead> const look_aheads = all_look_aheads(height, width, 2 * nr_points + 2);
     long nr_groups = 0, nr_with_edge_stones = 0;
     Board edge_rows = 0;
     for (int x = 0; x < width; ++x) edge_rows |= (1U | 1U << (height-1)) << x * height;
@@ -141,13 +183,17 @@ static void test_board_size(int height, int width) {
         auto left  = follow(prover, board,  height, width);
         auto right = follow(prover, turned, height, width);
         if (static_cast<int>(left.size()) <= nr_points || static_cast<int>(right.size()) <= nr_points) continue;
-        for (int i = 0; i <= nr_points; ++i) {
-            auto const& x = left[i];
-            auto const& y = right[nr_points - i];
-            check(x.second + y.second <= waste, "the parts waste more than the group", height, width, board);
-            check(x.second + y.second + prover.lowest_cost(x.first, y.first) <= waste,
-                  "the lowest cost is too high", height, width, board);
+        check(left.back().waste + prover.edge_cost(left.back()) == waste, "wrong waste at the edge", height, width, board);
+        for (int x = 1; x < width; ++x) {
+            Column const& left_part  = left[x * height];
+            Column const& right_part = right[(width - x) * height];
+            check(left_part.waste + right_part.waste + prover.contact_cost(left_part, right_part) == waste,
+                  "the parts do not waste the same as the group", height, width, board);
+            if (waste < 2 * height)
+                check(left_part.nr_chains <= count_runs(left_part.stones),
+                      "more chains than series of stones", height, width, board);
         }
+        test_look_aheads(look_aheads, left, waste, height, width, board);
         ++nr_groups;
         nr_with_edge_stones += (board & edge_rows) != 0;
     }
