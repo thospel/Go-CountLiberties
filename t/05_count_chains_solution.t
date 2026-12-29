@@ -3,7 +3,7 @@
 use strict;
 use warnings;
 
-use Test::More tests => 106;
+use Test::More tests => 108;
 use FindBin qw($Bin);
 use File::Temp qw(tempdir);
 use Go::CountLiberties;
@@ -128,7 +128,8 @@ is(() = $output =~ /^Solution \d+x\d+: \d+ liberties$/mg, 5+6+7, "A board for ev
 for my $generalize ("--generalize", "--nogeneralize") {
     ($exit_code, $output) = count_liberties(undef, "--solution_directory ''", $generalize, 16);
     is($exit_code, 0, "count_liberties makes boards of height 16 with $generalize");
-    like($output, qr/^ width 16: 161 \(not calculated, repeats width 13 with 31 more liberties\)$/m, "Shows which width is repeated");
+    like($output, qr/^ width 15: /m, "Shows the last calculated width");
+    unlike($output, qr/^ width 16: /m, "Does not show the width that is not calculated");
     is(() = $output =~ /General rule/g, $generalize eq "--generalize" ? 1 : 0, "Rule with $generalize");
     is(() = $output =~ /^Solution \d+x16: \d+ liberties$/mg, 16, "A board for every width");
 }

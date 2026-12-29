@@ -46,9 +46,7 @@ If no arguments are given it runs for all board heights from 1 to the maximum su
 
     Only used for the combination of [--count\_chains](#count_chains) and [--solution](#solution). In that case the program saves part of the columns while calculating the maximums. After that it goes back from the right edge of the board to the left, for all board widths at the same time, and calculates the columns that were not saved again. This takes at most about as long as calculating the maximums. Each time it has gone back through one board column it prints a line with the width that is left, how long that took, how many columns it is following (the ones that can still become a solution) and the memory.
 
-    For most heights the complete column set repeats well before the square board. If at least one more repeat fits on the board the program calculates that, checks that the columns are the same again and saves all of them. These are then used for all larger widths, both for the maximums and while going back. The lines for these widths have no time, number of columns and signature, but say which calculated width they repeat and how many liberties are added:
-
-        width 16: 192 (not calculated, repeats width 13 with 37 more liberties)
+    For most heights the complete column set repeats well before the square board. If at least one more repeat fits on the board the program calculates that, checks that the columns are the same again and saves all of them. These are then used for all larger widths, both for the maximums and while going back. No line is printed for these widths since they are not calculated.
 
     The columns are saved in a file in the current directory, or in the directory given by this option. If the directory is an empty string (`--solution_directory ""`) they are kept in memory. The file is compressed if the program was compiled with zstd. Its name is removed immediately after creating it, so you will not see the file and it is always gone when the program stops, however that happens. The program tells how many bytes it needed, and how long the threads on average waited for reading and writing the file.
 
