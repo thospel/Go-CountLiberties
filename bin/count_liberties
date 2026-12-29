@@ -10,6 +10,7 @@ our $VERSION = "1.001";
 # (it started as such a simple perl driver and then all these features happened)
 
 # If the program runs as /foobar/bin/program, find libraries in /foobar/lib
+use Cwd qw(abs_path);
 use FindBin qw($Bin $Script);
 BEGIN {
     # Even on windows FindBin uses / in the reported path
@@ -44,6 +45,7 @@ use constant {
 };
 
 my $generalize	= 1;
+my ($nr_threads, $quiet);
 my $cost_type	= 0;
 my $fh_html;
 
@@ -67,7 +69,9 @@ sub lower_bound {
 }
 
 # Stop or warn if a maximum is not the lower bound. $source says where the
-# maximum comes from if it was not calculated for exactly this board
+# maximum comes from if it was not calculated for exactly this board.
+# If $single_group is false a maximum above the lower bound may not belong to a
+# single group. Then a message about that is returned
 sub compare_with_lower_bound {
     my ($maximum, $width, $height, $single_group, $source) = @_;
 
@@ -80,17 +84,28 @@ sub compare_with_lower_bound {
                 $expect, $maximum, $width, $height, $source) if
                     $maximum < $expect;
     return if $maximum == $expect;
-    # If only the number of chains is known a larger maximum may not belong to a
-    # single group
-    die sprintf("NOT PROVEN: Height %d, width %d gives %d liberties instead of %d%s, but --count_chains can count liberties of stones that are not one group\n",
-                $height, $width, $maximum, $expect, $source) if !$single_group;
+    return sprintf("NOT PROVEN: Height %d, width %d gives %d liberties instead of %d%s, but --count_chains can count liberties of stones that are not one group\n",
+                   $height, $width, $maximum, $expect, $source) if !$single_group;
     warn sprintf("HYPOTHESIS FAIL: Expected %d, got %d for board %dx%d%s\n",
                  $expect, $maximum, $width, $height, $source);
+    return;
+}
+
+# How to find out if there is a single group with more liberties than the lower
+# bound. A board that is wider than high can be turned
+sub advice_to_check {
+    my ($width, $height) = @_;
+
+    my $solution_height = max($width, $height);
+    return $solution_height > Go::CountLiberties::CountChains->max_height ?
+        "Boards of width $width are too big to check this\n" :
+        "To check if a single group can have that many liberties run: $Script --count_chains --solution $solution_height\n";
 }
 
 # Compare the general rule with the lower bound for all widths above $width.
 # $maximum is the maximum for $width and @$steps is by how much the maximum goes
-# up for each next width. After the last step the first one follows again
+# up for each next width. After the last step the first one follows again.
+# Returns a message if the rule is not proven
 sub compare_rule_with_lower_bound {
     my ($maximum, $width, $height, $single_group, $steps) = @_;
 
@@ -104,9 +119,13 @@ sub compare_rule_with_lower_bound {
     my $last_width = $regular_width + 3 * @$steps;
     for my $i (0 .. $last_width - $width - 1) {
         $maximum += $steps->[$i % @$steps];
-        compare_with_lower_bound($maximum, $width+$i+1, $height, $single_group,
-                                 "from the general rule");
+        my $not_proven = compare_with_lower_bound
+            ($maximum, $width+$i+1, $height, $single_group,
+             "from the general rule");
+        return $not_proven . advice_to_check($width+$i+1, $height) if
+            defined $not_proven;
     }
+    return;
 }
 
 sub nr_liberties {
@@ -123,6 +142,139 @@ sub nr_liberties {
         }
     }
     return $nr_liberties;
+}
+
+# Number of separate groups on a board
+sub nr_groups {
+    my ($shape) = @_;
+    my (%is_counted, $nr_groups);
+    $nr_groups = 0;
+    for my $y (1..$#$shape-1) {
+        for my $x (1..$#{$shape->[$y]}) {
+            next if $shape->[$y][$x] ne WHITE || $is_counted{"$x $y"}++;
+            ++$nr_groups;
+            my @connected = [$x, $y];
+            while (my $stone = pop @connected) {
+                my ($stone_x, $stone_y) = @$stone;
+                for my $neighbour ([$stone_x-1, $stone_y], [$stone_x+1, $stone_y],
+                                   [$stone_x, $stone_y-1], [$stone_x, $stone_y+1]) {
+                    my ($neighbour_x, $neighbour_y) = @$neighbour;
+                    my $point = $shape->[$neighbour_y][$neighbour_x];
+                    push @connected, $neighbour if
+                        defined $point && $point eq WHITE &&
+                        !$is_counted{"$neighbour_x $neighbour_y"}++;
+                }
+            }
+        }
+    }
+    return $nr_groups;
+}
+
+# Convert a board from Go::CountLiberties::CountChains->find_boards and check it
+sub checked_shape {
+    my ($height, $nr_liberties, $is_one_group, @board_columns) = @_;
+
+    my @shape = map [EDGE, (EDGE) x @board_columns], 0..$height+1;
+    for my $y (1..$height) {
+        $shape[$y][$_] = $board_columns[$_-1] >> ($y-1) & 1 ? WHITE : EMPTY for
+            1..@board_columns;
+    }
+    my $board = @board_columns . "x$height";
+    nr_liberties(\@shape) == $nr_liberties ||
+        die sprintf("PROGRAM ERROR: Found a board %s with %d liberties instead of %d\n",
+                    $board, nr_liberties(\@shape), $nr_liberties);
+    my $nr_groups = nr_groups(\@shape);
+    ($nr_groups == 1) == ($is_one_group == 1) ||
+        die sprintf("PROGRAM ERROR: Found a board %s with %d groups%s\n",
+                    $board, $nr_groups, $is_one_group ? " instead of 1" : "");
+    return \@shape;
+}
+
+# Look again for boards that are one group after find_boards did not find these
+# for @$widths. $maximums has the maximum for width 1, 2, ...
+# Returns a hash with the shapes that were found, with the width as key
+sub find_boards_thoroughly {
+    my ($counter, $height, $widths, $maximums, $solution_directory) = @_;
+
+    my $max_width = max(@$widths);
+    # A column is only dropped for one that has this many liberties more than
+    # needed. All groups are kept if no maximum becomes that much higher
+    my $extra_liberties = 1;
+    while (1) {
+        printf("No single group found for width %s, searching again while dropping fewer columns (%d extra %s needed)\n",
+               join(", ", @$widths), $extra_liberties,
+               $extra_liberties == 1 ? "liberty" : "liberties") if !$quiet;
+        $counter->extra_liberties($extra_liberties);
+        $counter->save_for_boards($solution_directory, $max_width, @$maximums);
+        my @new_maximums;
+        for my $width (1..$max_width) {
+            $counter->add_board_column;
+            push @new_maximums, $counter->maximum;
+        }
+        my $needed = 1 + max(map $new_maximums[$_-1] - $maximums->[$_-1], @$widths);
+        last if $needed <= $extra_liberties;
+        $counter->clear;
+        $extra_liberties = $needed;
+    }
+    my @boards = $counter->find_boards(@$widths);
+    $counter->extra_liberties(0);
+    my %shapes;
+    for my $width (@$widths) {
+        my ($is_one_group, @board_columns) = @{shift @boards};
+        $shapes{$width} = checked_shape($height, $maximums->[$width-1], 1, @board_columns) if
+            $is_one_group;
+    }
+    return \%shapes;
+}
+
+# Print a board with the maximum number of liberties for each width up to the
+# height, using what $counter saved while calculating these maximums.
+# Returns the messages for boards where no single group can have the maximum
+sub print_boards {
+    my ($counter, $height, $maximums, $solution_directory) = @_;
+
+    my @widths = 1..$height;
+    my %shapes;
+    my @boards = $counter->find_boards(@widths);
+    my @several_groups;
+    for my $width (@widths) {
+        my ($is_one_group, @board_columns) = @{$boards[$width-1]};
+        $shapes{$width} = checked_shape($height, $maximums->[$width-1], $is_one_group, @board_columns);
+        push @several_groups, $width if !$is_one_group;
+    }
+    my $peak_saved_bytes = $counter->peak_saved_bytes;
+    if (@several_groups) {
+        my $found = find_boards_thoroughly($counter, $height, \@several_groups, $maximums, $solution_directory);
+        $peak_saved_bytes = max($peak_saved_bytes, $counter->peak_saved_bytes);
+        $shapes{$_} = $found->{$_} for keys %$found;
+        @several_groups = grep !$found->{$_}, @several_groups;
+    }
+    my %is_several_groups = map {$_ => 1} @several_groups;
+
+    my @not_proven;
+    for my $width (reverse @widths) {
+        my $maximum = $maximums->[$width-1];
+        if ($is_several_groups{$width}) {
+            printf("No single group on %dx%d has %d liberties, but these separate groups together do:\n",
+                   $width, $height, $maximum);
+            # There is a group that reaches the lower bound
+            die sprintf("PROGRAM ERROR: Did not find a single group with %d liberties on %dx%d\n",
+                        $maximum, $width, $height) if
+                            $maximum <= lower_bound($width, $height);
+            push @not_proven, "NOT PROVEN: No single group on ${width}x$height has $maximum liberties, so the real maximum is lower\n";
+        } else {
+            printf("Solution %dx%d: %d liberties\n", $width, $height, $maximum);
+            # Warns if this group is better than expected
+            compare_with_lower_bound($maximum, $width, $height, 1);
+        }
+        print @$_, EDGE, "\n" for @{$shapes{$width}};
+    }
+    # Columns that are kept in memory do not wait for a disk
+    my $disk_wait = $solution_directory eq "" ? "" :
+        sprintf(", waited %.1fs for the disk", $counter->disk_wait_seconds);
+    printf("  At most %.1f MB of columns was saved at the same time%s\n",
+           $peak_saved_bytes / 1e6, $disk_wait);
+    return @not_proven;
 }
 
 sub host_info {
@@ -197,12 +349,13 @@ die "Could not parse your command line. Try $0 -h\n" unless
                "libcmalloc"	=> \my $libcmalloc,
                "hugepages:s"	=> \my $hugepages,
                "profile:s"	=> \my $profile,
-               "t|threads=o"	=> \my $nr_threads,
+               "t|threads=o"	=> \$nr_threads,
                "save_thread!"	=> \my $save_thread,
                "stats!"		=> \my $show_stats,
                "sizes!"		=> \my $show_sizes,
                "paranoid=s"	=> \my $paranoid_file,
                "solution!"	=> \my $solution,
+               "solution_directory=s"	=> \my $solution_directory,
                "count_chains!"	=> \my $count_chains,
                "map_load_factor=f"	=> \my $map_load_factor,
                "topology_load_factor=f"	=> \my $topology_load_factor,
@@ -212,7 +365,7 @@ die "Could not parse your command line. Try $0 -h\n" unless
                "debug_history!"	=> \my $debug_history,
                "debug_max_size!"=> \my $show_max_size,
                "history_bits=o" => \my $history_bits,
-               "quiet"		=> \my $quiet,
+               "quiet"		=> \$quiet,
                "version!"	=> \my $version,
                "h|help!"	=> \my $help);
 
@@ -242,8 +395,6 @@ if (defined $topology_load_factor) {
 }
 
 if ($count_chains) {
-    die "--solution is not supported yet together with --count_chains\n" if
-        $solution;
     my %unsupported = (
         stats			=> $show_stats,
         dump			=> $dump,
@@ -258,6 +409,12 @@ if ($count_chains) {
             $unsupported{$option};
     }
 }
+die "--solution_directory can only be used together with --count_chains and --solution\n" if
+    defined $solution_directory && !($count_chains && $solution);
+# The boards are made after calculating the maximums instead of by repeating that
+my $count_chains_solution = $count_chains && $solution;
+$solution = 0 if $count_chains;
+$solution_directory = "." if !defined $solution_directory;
 my $counter_class = $count_chains ?
     "Go::CountLiberties::CountChains" : "Go::CountLiberties";
 
@@ -484,6 +641,16 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
     $counter->topology_load_factor($topology_load_factor) if
         defined $topology_load_factor;
 
+    # Messages about maximums that are not known to belong to a single group
+    my @not_proven;
+    if ($count_chains_solution) {
+        printf("  Saving columns %s%s\n",
+               $solution_directory eq "" ? "in memory" :
+                   "in directory '" . (abs_path($solution_directory) || $solution_directory) . "'",
+               $counter_class->compresses_saved_columns ? "" : " without compression") if !$quiet;
+        $counter->save_for_boards($solution_directory, $height);
+    }
+
     my $total_start      = time;
     my $total_user_start = times;
 
@@ -650,7 +817,15 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                 if ($sweep == 0) {
                     my $max = $counter->maximum;
                     push @max, $max;
-                    compare_with_lower_bound($max, $x, $height, !$count_chains);
+                    my $not_proven = compare_with_lower_bound
+                        ($max, $x, $height, !$count_chains);
+                    # Up to width $height the boards will show it
+                    if (defined $not_proven &&
+                        !($count_chains_solution && $x <= $height)) {
+                        $not_proven .= advice_to_check($x, $height);
+                        die $not_proven if !$count_chains_solution;
+                        push @not_proven, $not_proven;
+                    }
                 }
 
                 if ($solution) {
@@ -786,16 +961,22 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                         # @period starts with the step from width $x0 to $x0+1,
                         # @steps with the step from $x to $x+1
                         my @steps = map $period[($x-$x0+$_) % @period], 0..$#period;
-                        compare_rule_with_lower_bound($max[$x-1], $x, $height, !$count_chains, \@steps);
-                        my $time_period = time - $start;
-                        my $user_time_period = times - $user_start;
-                        printf("  General rule for width >= %d: %d [%s] (%d * %.1fs user, %.1fs real)\n",
-                               $x0, $max[$x0-1], "@period",
-                               $nr_threads, $user_time_period/$nr_threads,
-                               $time_period);
-                        @generalized = ($x0, $max[$x0-1], \@period);
+                        my $not_proven = compare_rule_with_lower_bound
+                            ($max[$x-1], $x, $height, !$count_chains, \@steps);
+                        if (defined $not_proven) {
+                            die $not_proven if !$count_chains_solution;
+                            push @not_proven, $not_proven;
+                        } else {
+                            my $time_period = time - $start;
+                            my $user_time_period = times - $user_start;
+                            printf("  General rule for width >= %d: %d [%s] (%d * %.1fs user, %.1fs real)\n",
+                                   $x0, $max[$x0-1], "@period",
+                                   $nr_threads, $user_time_period/$nr_threads,
+                                   $time_period);
+                            @generalized = ($x0, $max[$x0-1], \@period);
+                        }
                         $generalized = 1;
-                        if ($paranoid) {
+                        if ($paranoid && !defined $not_proven) {
                             open(my $fh, ">$paranoid_mode", $paranoid_file) ||
                                 die "Could not open '$paranoid_file': $!";
                             for my $class (0..$counter->nr_classes()-1) {
@@ -816,7 +997,7 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                                 die "Zero signature. What are the odds ?";
                             printf "  General rule paranoid verification started\n";
                         }
-                        $solution && $x < $target_width || $paranoid_signature || last;
+                        ($solution || $count_chains_solution) && $x < $target_width || $paranoid_signature || last;
                     } else {
                         $signatures{$signature} = $x;
                     }
@@ -857,6 +1038,8 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
             $history_bits || last;
         }
 
+        push @not_proven, print_boards($counter, $height, \@max, $solution_directory) if
+            $count_chains_solution;
         last if !$solution;
         for my $level (0..$target_width-2) {
             $try_filter[$level] || next;
@@ -940,12 +1123,13 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
         $max[$target_width-1] == $nr_liberties ||
             die "Expected $max[$target_width-1] liberties, got $nr_liberties";
     }
-    if ($solution) {
+    if ($solution || $count_chains_solution) {
         my $total_period      = time  - $total_start;
         my $total_user_period = times - $total_user_start;
         printf(" Generated all boards with height %2d: (%d * %.1fs user, %.1fs real)\n",
                $height, $nr_threads, $total_user_period / $nr_threads, $total_period);
     }
+    die @not_proven if @not_proven;
 }
 # print Go::CountLiberties->malloc_stats;
 # print Go::CountLiberties->malloc_property("generic.heap_size"), "\n";
@@ -977,6 +1161,7 @@ count_liberties - Calculate the maximum number of liberties one group on a go bo
   count_liberties --blib <other_options>
   count_liberties [--solution] [--quiet] [[<min_n>] <max_n>]
   count_liberties [--count_chains] <other_options>
+  count_liberties --count_chains --solution [--solution_directory <directory>] <other_options>
   count_liberties [--save_thread] [-t <threads>] [--threads <threads>] <other_options>
   count_liberties [--tcmalloc] [--jemalloc] [--llmalloc] [--libcmalloc] [--hugepages [mount_point]] <other_options>
   count_liberties [--map_load_factor <float>] [--topology_load_factor <float>]  <other_options>
@@ -1011,15 +1196,27 @@ This is done by following back a trail of breadcrumbs from the final column to t
 
 Which solution will be found is not deterministic if there is more than one thread.
 
+Together with L<--count_chains|/count_chains> this works in a different way, see L<--solution_directory|/solution_directory>.
+
+=item X<solution_directory>--solution_directory <directory>
+
+Only used for the combination of L<--count_chains|/count_chains> and L<--solution|/solution>. In that case the program saves part of the columns while calculating the maximums. After that it goes back from the right edge of the board to the left, for all board widths at the same time, and calculates the columns that were not saved again. This takes about as long as calculating the maximums up to the square board.
+
+The columns are saved in a file in the current directory, or in the directory given by this option. If the directory is an empty string (C<--solution_directory "">) they are kept in memory. The file is compressed if the program was compiled with zstd. Its name is removed immediately after creating it, so you will not see the file and it is always gone when the program stops, however that happens. The program tells how many bytes it needed, and how long the threads on average waited for reading and writing the file.
+
+Every board is checked before it is printed: it must be one group, and the liberties are counted again. If no single group is found for some width the program searches again for that width while keeping more columns. That is a lot slower and needs more memory, but it finds a group if there is one. If there is none, the program shows a board where several groups together have that number of liberties, and at the end stops with the message C<NOT PROVEN>. The solutions that are found do not depend on the number of threads.
+
 =item X<count_chains>--count_chains
 
 Use a method that only remembers how many separate chains of stones the last known points contain instead of which stones are connected. This gives the same results but is a lot faster and uses a lot less memory. It works for board heights up to C<31>, if you have enough memory and patience. A warning is given if the program probably needs more memory than is available.
 
 In principle this method could combine stones that can never become one group and give a number that is too high, but never one that is too low. So the result is proven if there is a group with that number of liberties, which is the case if it is equal to the lower bound that the program knows for each board size. If the number is higher the program stops with the message C<NOT PROVEN> and the height and width where it happened. The general rule is compared with the lower bound for all widths, also those that were not calculated.
 
+The program also says which command to run to check if a single group really can have the higher number. That command uses L<--solution|/solution>, which looks for such a group. The program never starts that by itself since it takes more time and needs space to save columns.
+
 The memory in the output lines is the most memory the program really used up to that point (without this option it is the size of the address space).
 
-This option can not be combined with L<--solution|/solution> yet. It also can not be combined with C<--stats>, C<--dump>, C<--debug_max_size>, C<--debug_history>, C<--history_bits>, C<--map_load_factor> and C<--topology_load_factor>.
+This option can not be combined with C<--stats>, C<--dump>, C<--debug_max_size>, C<--debug_history>, C<--history_bits>, C<--map_load_factor> and C<--topology_load_factor>.
 
 =item X<quiet>--quiet
 

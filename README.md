@@ -35,13 +35,17 @@ The program needs
 
   On [debian linux][debian] install with `apt install libjemalloc-dev`
 
+* Optionally [zstd][zstd]
+
+  On [debian linux][debian] install with `apt install libzstd-dev`. It is only used to compress the columns that `--count_chains --solution` saves on disk
+
 * Optionally [lockless malloc][lockless]
 
   There is no debian package, instead follow [these instructions][llmalloc]
 
 The default version of the program supports board heights up to 20 (so it can easily work out the answer for a 19 x 19 board). The compile time variable `MAX_SIZE` in *CountLiberties.xs* can be increased up to 24 to answer the question for heights up to 24. The drawback is that in that case only 8 instead of 16 bits are available to record how a solution got constructed, so recovering an actual solution (the `--solution` option) will take a lot longer.
 
-The option `--count_chains` selects a different method which does not depend on `MAX_SIZE` and supports heights up to 31, as long as you have enough memory. It is much faster and needs much less memory (on 4 cores height 19 takes about 10 seconds and 40 MB, height 24 half an hour and 1.1 GB), but it can not show a solution yet, so it can not be combined with `--solution`. See [invocation](invocation.md) for what this method proves.
+The option `--count_chains` selects a different method which does not depend on `MAX_SIZE` and supports heights up to 31, as long as you have enough memory. It is much faster and needs much less memory (on 4 cores height 19 takes about 10 seconds and 40 MB, height 24 half an hour and 1.1 GB). Together with `--solution` it also saves columns on disk (40 MB for height 19). See [invocation](invocation.md) for what this method proves and where the columns are saved.
 
 Without `--count_chains` the algorithm in principle also works for boards higher than 24 rows but the current code would have to be changed. Memory usage and speed also become quite painful at this point. Boards higher than 31 rows would need a change to the code of `--count_chains` too, and far more memory than a normal computer has. The general rule of the answer also seems quite clear by this point, so I currently have no plans to implement even larger boards.
 
@@ -597,6 +601,7 @@ This code exactly duplicates the results table. In fact it's used in the *count_
 [gcc]: https://gcc.gnu.org/
 [gperftools]: https://github.com/gperftools/gperftools
 [jemalloc]: http://jemalloc.net/
+[zstd]: https://facebook.github.io/zstd/
 [lockless]: https://locklessinc.com/
 [llmalloc]: https://locklessinc.com/install_linux.shtml
 [19x19]: http://i.imgur.com/m4YhgzI.png
