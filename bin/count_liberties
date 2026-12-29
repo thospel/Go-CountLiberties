@@ -269,8 +269,11 @@ sub print_boards {
         }
         print @$_, EDGE, "\n" for @{$shapes{$width}};
     }
-    printf("  At most %.1f MB of columns was saved at the same time\n",
-           $peak_saved_bytes / 1e6);
+    # Columns that are kept in memory do not wait for a disk
+    my $disk_wait = $solution_directory eq "" ? "" :
+        sprintf(", waited %.1fs for the disk", $counter->disk_wait_seconds);
+    printf("  At most %.1f MB of columns was saved at the same time%s\n",
+           $peak_saved_bytes / 1e6, $disk_wait);
     return @not_proven;
 }
 
@@ -1199,7 +1202,7 @@ Together with L<--count_chains|/count_chains> this works in a different way, see
 
 Only used for the combination of L<--count_chains|/count_chains> and L<--solution|/solution>. In that case the program saves part of the columns while calculating the maximums. After that it goes back from the right edge of the board to the left, for all board widths at the same time, and calculates the columns that were not saved again. This takes about as long as calculating the maximums up to the square board.
 
-The columns are saved in a file in the current directory, or in the directory given by this option. If the directory is an empty string (C<--solution_directory "">) they are kept in memory. The file is compressed if the program was compiled with zstd. Its name is removed immediately after creating it, so you will not see the file and it is always gone when the program stops, however that happens. The program tells how many bytes it needed.
+The columns are saved in a file in the current directory, or in the directory given by this option. If the directory is an empty string (C<--solution_directory "">) they are kept in memory. The file is compressed if the program was compiled with zstd. Its name is removed immediately after creating it, so you will not see the file and it is always gone when the program stops, however that happens. The program tells how many bytes it needed, and how long the threads on average waited for reading and writing the file.
 
 Every board is checked before it is printed: it must be one group, and the liberties are counted again. If no single group is found for some width the program searches again for that width while keeping more columns. That is a lot slower and needs more memory, but it finds a group if there is one. If there is none, the program shows a board where several groups together have that number of liberties, and at the end stops with the message C<NOT PROVEN>. The solutions that are found do not depend on the number of threads.
 
