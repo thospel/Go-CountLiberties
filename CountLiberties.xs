@@ -1431,14 +1431,17 @@ class CountLiberties {
         // Make all started threads leave thread_loop() and join them.
         // The calling thread does no work for this
         void stop_threads();
-        uint save_execute(CountLiberties* count_liberties, Stones::value_type ttop = 1) {
-            auto tmp = save_thread_;
+        // Run one work unit and keep the current operation for a next
+        // execute(). The unit is for threads_data_[0], so it is executed by
+        // the calling thread if that does work, and else by the thread that
+        // was started for threads_data_[0]. No other thread may ever execute
+        // on behalf of that thread: it can still be on its way to work_wait(),
+        // would then see the new operation_ and execute it too, and the extra
+        // work_done() makes execute() wait forever
+        void execute_keeping_operation(CountLiberties* count_liberties) {
             auto op = operation_;
-            save_thread_ = 1;
-            auto rc = execute(count_liberties, ttop);
+            execute(count_liberties, 1);
             operation_ = op;
-            save_thread_ = tmp;
-            return rc;
         }
         // Tell all threads to start working on the currently set operation
         // There are ttop new work units to be finished
@@ -1519,7 +1522,7 @@ class CountLiberties {
         // (typically where the bump should be done)
         uint pos_;
         // if 1 then start 1 less thread and do its work in the main thread
-        uint save_thread_;
+        uint const save_thread_;
         // This boolean exists because checking eptr_ directly is slow
         bool has_eptr_;
     };
@@ -3985,14 +3988,14 @@ int CountLiberties::run_round(int x, int pos) {
             else
                 current_full_liberties_ = 0;
         }
-        // Execute the full column outside any threads
+        // Execute the full column on its own, before all other columns
         // This entry can never be very big
         // (trivially <= 32, in reality probably <= 8)
         --ttop;
         --sizes;
         --indices0[sizes->size];
         indices_[0] = limit;
-        threads_.save_execute(this);
+        threads_.execute_keeping_operation(this);
 
         // Find the number of liberties of the fully connected column (if any)
         // current_full_liberties_ = 0;
