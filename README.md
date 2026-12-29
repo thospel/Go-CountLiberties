@@ -590,7 +590,7 @@ sub liberties {
 }
 ```
 
-This code exactly duplicates the results table. In fact it's used in the *count_liberties* program to calculate the lower bound. The lower bound is reached by an actual group, so if the program finds a smaller maximum it stops with a program error. If it finds a larger maximum the program prints a warning that the hypothesis fails and continues. With `--count_chains` a larger maximum is not certain to belong to a single group, so then the program stops with the message `NOT PROVEN` and the height and width where it happened.
+This code exactly duplicates the results table. In fact it's used in the *count_liberties* program to calculate the lower bound. The lower bound is reached by an actual group, so if the program finds a smaller maximum it stops with a program error. If it finds a larger maximum the program prints a warning that the hypothesis fails and continues. The general rule is compared with the lower bound for all widths, also those that were not calculated. With `--count_chains` a larger maximum is not certain to belong to a single group, so then the program stops with the message `NOT PROVEN` and the height and width where it happened.
 
 [perl]: https://www.perl.org/
 [debian]: https://www.debian.org/

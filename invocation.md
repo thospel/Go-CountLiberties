@@ -43,7 +43,7 @@ If no arguments are given it runs for all board heights from 1 to the maximum su
 
     Use a method that only remembers how many separate chains of stones the last known points contain instead of which stones are connected. This gives the same results but is a lot faster and uses a lot less memory. It works for board heights up to `31`, if you have enough memory and patience. A warning is given if the program probably needs more memory than is available.
 
-    In principle this method could combine stones that can never become one group and give a number that is too high, but never one that is too low. So the result is proven if there is a group with that number of liberties, which is the case if it is equal to the lower bound that the program knows for each board size. If the number is higher the program stops with the message `NOT PROVEN` and the height and width where it happened.
+    In principle this method could combine stones that can never become one group and give a number that is too high, but never one that is too low. So the result is proven if there is a group with that number of liberties, which is the case if it is equal to the lower bound that the program knows for each board size. If the number is higher the program stops with the message `NOT PROVEN` and the height and width where it happened. The general rule is compared with the lower bound for all widths, also those that were not calculated.
 
     The memory in the output lines is the most memory the program really used up to that point (without this option it is the size of the address space).
 

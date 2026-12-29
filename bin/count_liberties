@@ -27,6 +27,7 @@ BEGIN {
 use Time::HiRes qw(time);
 use Getopt::Long 2.24 qw(:config bundling);
 use Sys::Hostname;
+use List::Util qw(max);
 
 use Data::Dumper;
 $Data::Dumper::Indent = 1;
@@ -63,6 +64,49 @@ sub lower_bound {
     return $n >= 3 ? 2 : $n-1 if $m == 1;
 
     die "Bad call";
+}
+
+# Stop or warn if a maximum is not the lower bound. $source says where the
+# maximum comes from if it was not calculated for exactly this board
+sub compare_with_lower_bound {
+    my ($maximum, $width, $height, $single_group, $source) = @_;
+
+    my $expect = lower_bound($width, $height);
+    $source = defined $source ? " ($source)" : "";
+    # The lower bound is reached by an actual group, so a smaller maximum is a
+    # program error. A larger maximum would show that the hypothesis that the
+    # lower bound is exact is wrong.
+    die sprintf("PROGRAM ERROR: Expected at least %d, got %d for board %dx%d%s\n",
+                $expect, $maximum, $width, $height, $source) if
+                    $maximum < $expect;
+    return if $maximum == $expect;
+    # If only the number of chains is known a larger maximum may not belong to a
+    # single group
+    die sprintf("NOT PROVEN: Height %d, width %d gives %d liberties instead of %d%s, but --count_chains can count liberties of stones that are not one group\n",
+                $height, $width, $maximum, $expect, $source) if !$single_group;
+    warn sprintf("HYPOTHESIS FAIL: Expected %d, got %d for board %dx%d%s\n",
+                 $expect, $maximum, $width, $height, $source);
+}
+
+# Compare the general rule with the lower bound for all widths above $width.
+# $maximum is the maximum for $width and @$steps is by how much the maximum goes
+# up for each next width. After the last step the first one follows again
+sub compare_rule_with_lower_bound {
+    my ($maximum, $width, $height, $single_group, $steps) = @_;
+
+    # From this width on the lower bound goes up by a fixed amount for every 3
+    # columns
+    my $regular_width = max($width, $height, 4);
+    # The rule goes up by a fixed amount for every @$steps columns. So 3 * @$steps
+    # columns further the difference between rule and lower bound has changed by
+    # a fixed amount. If there is no difference at $regular_width and at the next
+    # 3 * @$steps widths that amount is 0 and there never will be a difference
+    my $last_width = $regular_width + 3 * @$steps;
+    for my $i (0 .. $last_width - $width - 1) {
+        $maximum += $steps->[$i % @$steps];
+        compare_with_lower_bound($maximum, $width+$i+1, $height, $single_group,
+                                 "from the general rule");
+    }
 }
 
 sub nr_liberties {
@@ -606,19 +650,7 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                 if ($sweep == 0) {
                     my $max = $counter->maximum;
                     push @max, $max;
-                    my $expect = lower_bound($x, $height);
-                    # The lower bound is reached by an actual group, so a smaller
-                    # maximum is a program error. A larger maximum would show that
-                    # the hypothesis that the lower bound is exact is wrong.
-                    die sprintf("PROGRAM ERROR: Expected at least %d, got %d for board %dx%d\n",
-                           $expect, $max, $x, $height) if $max < $expect;
-                    # Only the number of chains is known, so a larger maximum
-                    # may not belong to a single group
-                    die sprintf("NOT PROVEN: Height %d, width %d gives %d liberties instead of %d, but --count_chains can count liberties of stones that are not one group\n",
-                           $height, $x, $max, $expect) if
-                               $count_chains && $max > $expect;
-                    warn sprintf("HYPOTHESIS FAIL: Expected %d, got %d for board %dx%d\n",
-                           $expect, $max, $x, $height) if $max > $expect;
+                    compare_with_lower_bound($max, $x, $height, !$count_chains);
                 }
 
                 if ($solution) {
@@ -751,6 +783,10 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                             unshift @period, $p;
                             --$x0;
                         }
+                        # @period starts with the step from width $x0 to $x0+1,
+                        # @steps with the step from $x to $x+1
+                        my @steps = map $period[($x-$x0+$_) % @period], 0..$#period;
+                        compare_rule_with_lower_bound($max[$x-1], $x, $height, !$count_chains, \@steps);
                         my $time_period = time - $start;
                         my $user_time_period = times - $user_start;
                         printf("  General rule for width >= %d: %d [%s] (%d * %.1fs user, %.1fs real)\n",
@@ -979,7 +1015,7 @@ Which solution will be found is not deterministic if there is more than one thre
 
 Use a method that only remembers how many separate chains of stones the last known points contain instead of which stones are connected. This gives the same results but is a lot faster and uses a lot less memory. It works for board heights up to C<31>, if you have enough memory and patience. A warning is given if the program probably needs more memory than is available.
 
-In principle this method could combine stones that can never become one group and give a number that is too high, but never one that is too low. So the result is proven if there is a group with that number of liberties, which is the case if it is equal to the lower bound that the program knows for each board size. If the number is higher the program stops with the message C<NOT PROVEN> and the height and width where it happened.
+In principle this method could combine stones that can never become one group and give a number that is too high, but never one that is too low. So the result is proven if there is a group with that number of liberties, which is the case if it is equal to the lower bound that the program knows for each board size. If the number is higher the program stops with the message C<NOT PROVEN> and the height and width where it happened. The general rule is compared with the lower bound for all widths, also those that were not calculated.
 
 The memory in the output lines is the most memory the program really used up to that point (without this option it is the size of the address space).
 
