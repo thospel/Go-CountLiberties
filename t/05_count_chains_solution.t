@@ -47,6 +47,17 @@ sub groups_and_liberties {
     return $nr_groups, scalar keys %liberties;
 }
 
+# Search the boards of width 1 to $width
+sub find_boards {
+    my ($counter, $width) = @_;
+    $counter->start_boards(1..$width);
+    while ($width) {
+        --$width;
+        $counter->go_back_board_column == $width || die "Search is not at width $width";
+    }
+    return $counter->boards;
+}
+
 my $directory = tempdir(CLEANUP => 1);
 for my $height (1..12) {
     my $counter = Go::CountLiberties::CountChains->new($height, 3);
@@ -61,7 +72,7 @@ for my $height (1..12) {
             push @maximums, $counter->maximum if !$extra_liberties;
         }
         my @wrong;
-        my @found = $counter->find_boards(1..$height);
+        my @found = find_boards($counter, $height);
         for my $width (1..$height) {
             my ($is_one_group, @board) = @{$found[$width-1]};
             my ($nr_groups, $nr_liberties) = groups_and_liberties($height, \@board);
@@ -78,7 +89,7 @@ for my $height (1..12) {
             $counter = Go::CountLiberties::CountChains->new($height, $nr_threads);
             $counter->save_for_boards($directory, $height);
             $counter->add_board_column for 1..$height;
-            push @found, [$counter->find_boards(1..$height)];
+            push @found, [find_boards($counter, $height)];
         }
         is_deeply($found[1], $found[0], "Threads do not influence boards of height $height");
     }
