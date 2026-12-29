@@ -76,6 +76,7 @@
 #include <thread>
 #include <tuple>
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <condition_variable>
 #include <functional>
@@ -4683,6 +4684,11 @@ class CountChains {
     std::vector<Board> find_boards(std::vector<uint> const& widths);
     // Highest number of bytes that were saved at the same time for find_boards()
     size_t peak_saved_bytes() const { return peak_saved_bytes_; }
+    // How long reading and writing saved columns took so far, as the average
+    // of all threads
+    double disk_wait_seconds() const {
+        return disk_wait_nanoseconds_ / 1e9 / workers_.nr_threads();
+    }
     static bool compresses_saved_columns();
 
     // Copies all columns of one pattern, bytes_per_column() for each, with
@@ -4726,8 +4732,10 @@ class CountChains {
     // A file that is gone when the program stops, however that happens
     class NamelessFile {
       public:
-        // In memory if directory is empty
-        NamelessFile(std::string const& directory);
+        // In memory if directory is empty. The time spent in write and read is
+        // added to wait_nanoseconds
+        NamelessFile(std::string const& directory,
+                     std::atomic<uint64_t>& wait_nanoseconds);
         ~NamelessFile() { close(fd_); }
         NamelessFile(NamelessFile const&) = delete;
         NamelessFile& operator=(NamelessFile const&) = delete;
@@ -4737,7 +4745,25 @@ class CountChains {
 
       private:
         std::string place_;
+        std::atomic<uint64_t>& wait_nanoseconds_;
         int fd_;
+    };
+    // Adds how long it exists to nanoseconds
+    class AddElapsedTime {
+      public:
+        AddElapsedTime(std::atomic<uint64_t>& nanoseconds) :
+            nanoseconds_(nanoseconds),
+            begin_{std::chrono::steady_clock::now()} {}
+        ~AddElapsedTime() {
+            nanoseconds_ += std::chrono::duration_cast<std::chrono::nanoseconds>
+                (std::chrono::steady_clock::now() - begin_).count();
+        }
+        AddElapsedTime(AddElapsedTime const&) = delete;
+        AddElapsedTime& operator=(AddElapsedTime const&) = delete;
+
+      private:
+        std::atomic<uint64_t>& nanoseconds_;
+        std::chrono::steady_clock::time_point const begin_;
     };
     // A ColumnSet in the file
     struct SavedColumnSet {
@@ -5037,6 +5063,8 @@ class CountChains {
     std::vector<SavedColumnSet> saved_column_sets_;
     std::atomic<size_t> end_offset_;
     size_t peak_saved_bytes_ = 0;
+    // Time in reads and writes of saved columns, summed over all threads
+    std::atomic<uint64_t> disk_wait_nanoseconds_{0};
     // Index is the number of steps since the empty board
     std::vector<int> reference_liberties_after_;
     // Index is the width - 1
@@ -5925,7 +5953,10 @@ void CountChains::add_board_column() try {
 
 /* ========================================================================= */
 
-CountChains::NamelessFile::NamelessFile(std::string const& directory) {
+CountChains::NamelessFile::NamelessFile(std::string const& directory,
+                                        std::atomic<uint64_t>& wait_nanoseconds) :
+    wait_nanoseconds_(wait_nanoseconds)
+{
     if (directory.empty()) {
         place_ = "in memory";
 #ifdef MFD_CLOEXEC
@@ -5949,6 +5980,7 @@ CountChains::NamelessFile::NamelessFile(std::string const& directory) {
 }
 
 void CountChains::NamelessFile::write(char const* bytes, size_t nr_bytes, size_t offset) {
+    AddElapsedTime add_elapsed_time{wait_nanoseconds_};
     while (nr_bytes) {
         ssize_t nr_written = pwrite(fd_, bytes, nr_bytes, offset);
         if (nr_written < 0) {
@@ -5962,6 +5994,7 @@ void CountChains::NamelessFile::write(char const* bytes, size_t nr_bytes, size_t
 }
 
 void CountChains::NamelessFile::read(char* bytes, size_t nr_bytes, size_t offset) const {
+    AddElapsedTime add_elapsed_time{wait_nanoseconds_};
     while (nr_bytes) {
         ssize_t nr_read = pread(fd_, bytes, nr_bytes, offset);
         if (nr_read < 0) {
@@ -6148,7 +6181,7 @@ void CountChains::save_for_boards(std::string const& directory, uint width,
     if (width_) throw std::logic_error("There already are board columns");
     if (width > MAX_HEIGHT)
         throw std::out_of_range("Cannot make boards wider than " + std::to_string(MAX_HEIGHT));
-    file_.reset(new NamelessFile{directory});
+    file_.reset(new NamelessFile{directory, disk_wait_nanoseconds_});
     save_width_ = width;
     size_t nr_steps = width * point_pairs_.size();
     save_interval_ = 1;
@@ -7329,6 +7362,9 @@ CountChains::find_boards(...)
 
 UV
 CountChains::peak_saved_bytes()
+
+NV
+CountChains::disk_wait_seconds()
 
 static bool
 CountChains::compresses_saved_columns()
