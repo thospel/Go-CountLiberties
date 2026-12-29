@@ -170,7 +170,7 @@ sub nr_groups {
     return $nr_groups;
 }
 
-# Convert a board from Go::CountLiberties::CountChains->find_boards and check it
+# Convert a board from Go::CountLiberties::CountChains->boards and check it
 sub checked_shape {
     my ($height, $nr_liberties, $is_one_group, @board_columns) = @_;
 
@@ -188,6 +188,33 @@ sub checked_shape {
         die sprintf("PROGRAM ERROR: Found a board %s with %d groups%s\n",
                     $board, $nr_groups, $is_one_group ? " instead of 1" : "");
     return \@shape;
+}
+
+# Print the line with the results of the last added board column
+sub print_width {
+    my ($counter, $width, $period, $nr_entries, $signature) = @_;
+
+    printf(" width %2d:%4d (%6.1f s,%10d columns, %016X sig,%9d KiB)\n",
+           $width, $counter->maximum, $period, $nr_entries,
+           $signature, $counter->get_memory/1024);
+}
+
+# Go back from the right edge to the left edge and return the boards for these
+# widths
+sub find_boards {
+    my ($counter, @widths) = @_;
+
+    my $width = max(@widths);
+    print " Going back from width $width to find the boards\n" if !$quiet;
+    $counter->start_boards(@widths);
+    while ($width) {
+        my $start = time;
+        $width = $counter->go_back_board_column;
+        printf(" back to width %2d (%6.1f s,%10d columns followed,%9d KiB)\n",
+               $width, time - $start, $counter->nr_followed_columns,
+               $counter->get_memory/1024) if !$quiet;
+    }
+    return $counter->boards;
 }
 
 # Look again for boards that are one group after find_boards did not find these
@@ -208,7 +235,10 @@ sub find_boards_thoroughly {
         $counter->save_for_boards($solution_directory, $max_width, @$maximums);
         my @new_maximums;
         for my $width (1..$max_width) {
+            my $start = time;
             $counter->add_board_column;
+            print_width($counter, $width, time - $start, $counter->nr_entries,
+                        $counter->signature) if !$quiet;
             push @new_maximums, $counter->maximum;
         }
         my $needed = 1 + max(map $new_maximums[$_-1] - $maximums->[$_-1], @$widths);
@@ -216,7 +246,7 @@ sub find_boards_thoroughly {
         $counter->clear;
         $extra_liberties = $needed;
     }
-    my @boards = $counter->find_boards(@$widths);
+    my @boards = find_boards($counter, @$widths);
     $counter->extra_liberties(0);
     my %shapes;
     for my $width (@$widths) {
@@ -235,7 +265,7 @@ sub print_boards {
 
     my @widths = 1..$height;
     my %shapes;
-    my @boards = $counter->find_boards(@widths);
+    my @boards = find_boards($counter, @widths);
     my @several_groups;
     for my $width (@widths) {
         my ($is_one_group, @board_columns) = @{$boards[$width-1]};
@@ -883,9 +913,7 @@ for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                 my $user_period = times - $user_sub_start;
                 my $mem = $counter->get_memory;
                 my $nr_entries = @nr_entries ? $nr_entries[-1] : $counter->nr_entries;
-                printf(" width %2d:%4d (%6.1f s,%10d columns, %016X sig,%9d KiB)\n",
-                       $x, $counter->maximum, $period, $nr_entries,
-                       $signature, $mem/1024) if !$quiet;
+                print_width($counter, $x, $period, $nr_entries, $signature) if !$quiet;
                 if ($fh_html) {
                     printf($fh_html "
       <tr><td>%d</td><td>%d</td><td>%.1f</td><td>%d</td><td class='signature'>%016X</td><td>%d</td></tr>",
@@ -1200,7 +1228,7 @@ Together with L<--count_chains|/count_chains> this works in a different way, see
 
 =item X<solution_directory>--solution_directory <directory>
 
-Only used for the combination of L<--count_chains|/count_chains> and L<--solution|/solution>. In that case the program saves part of the columns while calculating the maximums. After that it goes back from the right edge of the board to the left, for all board widths at the same time, and calculates the columns that were not saved again. This takes about as long as calculating the maximums up to the square board.
+Only used for the combination of L<--count_chains|/count_chains> and L<--solution|/solution>. In that case the program saves part of the columns while calculating the maximums. After that it goes back from the right edge of the board to the left, for all board widths at the same time, and calculates the columns that were not saved again. This takes about as long as calculating the maximums up to the square board. Each time it has gone back through one board column it prints a line with the width that is left, how long that took, how many columns it is following (the ones that can still become a solution) and the memory.
 
 The columns are saved in a file in the current directory, or in the directory given by this option. If the directory is an empty string (C<--solution_directory "">) they are kept in memory. The file is compressed if the program was compiled with zstd. Its name is removed immediately after creating it, so you will not see the file and it is always gone when the program stops, however that happens. The program tells how many bytes it needed, and how long the threads on average waited for reading and writing the file.
 

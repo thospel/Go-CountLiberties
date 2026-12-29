@@ -4614,6 +4614,8 @@ class CountChains {
         // This many are saved and compressed together
         LOWER_ROWS_PER_PART	= 256,
     };
+    // For current_nr_steps_ if columns_ has nothing for the search
+    static size_t const NOT_CURRENT = SIZE_MAX;
     // Set to false to put stones on the top and bottom row without restrictions.
     // Gives the same maximums but is slower
     static bool const PRUNE_SIDES = true;
@@ -4679,10 +4681,18 @@ class CountChains {
     // must have for width 1, 2, ... Widths that are not in there get the maximum
     void save_for_boards(std::string const& directory, uint width,
                          std::vector<int> const& wanted_liberties);
-    // Find a board with the wanted number of liberties for each of these widths.
-    // Must be called after adding all these board columns, and only once
-    std::vector<Board> find_boards(std::vector<uint> const& widths);
-    // Highest number of bytes that were saved at the same time for find_boards()
+    // Start to search a board with the wanted number of liberties for each of these
+    // widths. Must be called after adding all these board columns, and only once
+    void start_boards(std::vector<uint> const& widths);
+    // Continue the search through one more board column, from right to left.
+    // Returns the number of board columns that are still to do
+    uint go_back_board_column();
+    // How many columns the search is following
+    size_t nr_followed_columns() const;
+    // The boards for the widths given to start_boards(), when no board columns
+    // are left to do
+    std::vector<Board> boards();
+    // Highest number of bytes that were saved at the same time for the boards
     size_t peak_saved_bytes() const { return peak_saved_bytes_; }
     // How long reading and writing saved columns took so far, as the average
     // of all threads
@@ -5005,6 +5015,7 @@ class CountChains {
 
     // nr_steps is the number of steps done since the empty board
     void save_columns(size_t nr_steps);
+    void make_columns_after(size_t nr_steps);
     // Make the last saved column set the current one
     void load_saved_columns();
     void forget_last_saved_columns();
@@ -5055,7 +5066,7 @@ class CountChains {
     uint64_t signature_;
     uint extra_liberties_ = 0;
 
-    // Board columns up to this width are saved for find_boards()
+    // Board columns up to this width are saved to find boards
     uint save_width_;
     size_t save_interval_;
     std::unique_ptr<NamelessFile> file_;
@@ -5070,6 +5081,14 @@ class CountChains {
     // Index is the width - 1
     std::vector<int> wanted_liberties_;
     std::vector<std::vector<RightPart>> right_edge_by_width_;
+
+    // The search for boards
+    std::vector<uint> board_widths_;
+    std::vector<BoardSearch> searches_;
+    // The searches are at the columns after this many steps
+    size_t nr_steps_to_do_ = 0;
+    // During the search columns_ are the columns after this many steps
+    size_t current_nr_steps_ = NOT_CURRENT;
 
     // For each pattern one byte for every number of chains. That byte is about
     // the columns with these stones or more that are good enough to cover a
@@ -6379,7 +6398,27 @@ void CountChains::go_back(std::vector<BoardSearch>& searches, size_t step) {
     }
 }
 
-auto CountChains::find_boards(std::vector<uint> const& widths) -> std::vector<Board> {
+// Make the columns after this many steps the current ones
+void CountChains::make_columns_after(size_t nr_steps) {
+    while (saved_column_sets_.back().nr_steps > nr_steps) forget_last_saved_columns();
+    if (current_nr_steps_ == nr_steps) return;
+    load_saved_columns();
+    current_nr_steps_ = saved_column_sets_.back().nr_steps;
+    while (current_nr_steps_ < nr_steps) {
+        // Also save the ones in between since these are needed next
+        if (current_nr_steps_ > saved_column_sets_.back().nr_steps)
+            save_columns(current_nr_steps_);
+        size_t pair_nr = current_nr_steps_ % point_pairs_.size();
+        do_step(pair_nr);
+        if (pair_nr == point_pairs_.size()-1) {
+            ++width_;
+            nr_points_done_ = 0;
+        }
+        ++current_nr_steps_;
+    }
+}
+
+void CountChains::start_boards(std::vector<uint> const& widths) {
     uint max_width = 0;
     for (auto width: widths) {
         if (width < 1 || width > right_edge_by_width_.size())
@@ -6387,47 +6426,41 @@ auto CountChains::find_boards(std::vector<uint> const& widths) -> std::vector<Bo
         max_width = std::max(max_width, width);
     }
     clear();
+    board_widths_ = widths;
+    searches_.clear();
+    nr_steps_to_do_ = max_width * point_pairs_.size();
+    current_nr_steps_ = NOT_CURRENT;
+}
 
-    std::vector<BoardSearch> searches;
-    // The searches are at the columns after this many steps
-    size_t nr_steps = max_width * point_pairs_.size();
-    while (nr_steps) {
-        while (saved_column_sets_.back().nr_steps >= nr_steps) forget_last_saved_columns();
-        size_t const first_nr_steps = saved_column_sets_.back().nr_steps;
-        load_saved_columns();
-        // Calculate and save the columns between this saved set and the searches
-        for (size_t step = first_nr_steps; step+1 < nr_steps; ++step) {
-            // The first one is already saved
-            if (step > first_nr_steps) save_columns(step);
-            size_t pair_nr = step % point_pairs_.size();
-            do_step(pair_nr);
-            if (pair_nr == point_pairs_.size()-1) {
-                ++width_;
-                nr_points_done_ = 0;
-            }
-        }
-        // The last calculated columns are not saved, but these are used first
-        bool is_loaded = true;
-        while (nr_steps > first_nr_steps) {
-            for (auto width: widths)
-                if (width * point_pairs_.size() == nr_steps)
-                    searches.emplace_back(BoardSearch{width, true, right_edge_by_width_[width-1]});
-            --nr_steps;
-            if (!is_loaded) {
-                while (saved_column_sets_.back().nr_steps > nr_steps) forget_last_saved_columns();
-                load_saved_columns();
-            }
-            is_loaded = false;
-            go_back(searches, nr_steps);
-        }
+uint CountChains::go_back_board_column() {
+    if (!nr_steps_to_do_) throw std::logic_error("The search is already at the left edge");
+    uint search_width = nr_steps_to_do_ / point_pairs_.size();
+    for (auto width: board_widths_)
+        if (width == search_width)
+            searches_.emplace_back(BoardSearch{width, true, right_edge_by_width_[width-1]});
+    for (size_t i=0; i<point_pairs_.size(); ++i) {
+        --nr_steps_to_do_;
+        make_columns_after(nr_steps_to_do_);
+        go_back(searches_, nr_steps_to_do_);
     }
-    forget_last_saved_columns();
+    return search_width - 1;
+}
+
+size_t CountChains::nr_followed_columns() const {
+    size_t nr_followed = 0;
+    for (auto const& search: searches_) nr_followed += search.right_parts.size();
+    return nr_followed;
+}
+
+auto CountChains::boards() -> std::vector<Board> {
+    if (nr_steps_to_do_) throw std::logic_error("The search is not at the left edge yet");
+    saved_column_sets_.clear();
     file_.reset();
     clear();
 
     std::vector<Board> boards;
-    for (auto width: widths)
-        for (auto const& search: searches)
+    for (auto width: board_widths_)
+        for (auto const& search: searches_)
             if (search.width == width) {
                 if (search.right_parts.empty()) {
                     boards.emplace_back(Board{false, {}});
@@ -7333,22 +7366,50 @@ CountChains::save_for_boards(std::string directory, unsigned int width, ...)
         croak("Unknown exception");
     }
 
-# Arguments are board widths. Returns for each an array reference with first a
+# Arguments are board widths
+void
+CountChains::start_boards(...)
+  CODE:
+    try {
+        std::vector<uint> widths;
+        for (I32 i = 1; i < items; ++i) widths.emplace_back(SvUV(ST(i)));
+        THIS->start_boards(widths);
+    } catch(std::exception &e) {
+        croak("start_boards: %s", e.what());
+    } catch(...) {
+        croak("Unknown exception");
+    }
+
+unsigned int
+CountChains::go_back_board_column()
+  CODE:
+    try {
+        RETVAL = THIS->go_back_board_column();
+    } catch(std::bad_alloc const&) {
+        croak("go_back_board_column: Not enough memory");
+    } catch(std::exception &e) {
+        croak("go_back_board_column: %s", e.what());
+    } catch(...) {
+        croak("Unknown exception");
+    }
+  OUTPUT:
+    RETVAL
+
+UV
+CountChains::nr_followed_columns()
+
+# Returns for each width given to start_boards an array reference with first a
 # boolean that is true if the board is one group, then for each board column a
 # number with bit 0 set if there is a stone in the top row, and so on
 void
-CountChains::find_boards(...)
+CountChains::boards()
   PREINIT:
     std::vector<CountChains::Board> boards;
   PPCODE:
     try {
-        std::vector<uint> widths;
-        for (I32 i = 1; i < items; ++i) widths.emplace_back(SvUV(ST(i)));
-        boards = THIS->find_boards(widths);
-    } catch(std::bad_alloc const&) {
-        croak("find_boards: Not enough memory");
+        boards = THIS->boards();
     } catch(std::exception &e) {
-        croak("find_boards: %s", e.what());
+        croak("boards: %s", e.what());
     } catch(...) {
         croak("Unknown exception");
     }

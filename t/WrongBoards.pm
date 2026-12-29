@@ -12,12 +12,12 @@ use Go::CountLiberties;
 my $class = "Go::CountLiberties::CountChains";
 no strict "refs";
 no warnings "redefine";
-my $find_boards = \&{"${class}::find_boards"};
+my $boards = \&{"${class}::boards"};
 my $nr_searches = 0;
-*{"${class}::find_boards"} = sub {
-    my ($counter, @widths) = @_;
+*{"${class}::boards"} = sub {
+    my ($counter) = @_;
     ++$nr_searches;
-    my @boards = $find_boards->($counter, @widths);
+    my @boards = $boards->($counter);
     if ($ENV{WRONG_BOARDS} eq "first") {
         # Stones in row 1 and 3
         $boards[0] = [0, 0b0101] if $nr_searches == 1;
