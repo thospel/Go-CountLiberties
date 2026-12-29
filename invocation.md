@@ -44,7 +44,9 @@ If no arguments are given it runs for all board heights from 1 to the maximum su
 
 - --solution\_directory &lt;directory>
 
-    Only used for the combination of [--count\_chains](#count_chains) and [--solution](#solution). In that case the program saves part of the columns while calculating the maximums. After that it goes back from the right edge of the board to the left, for all board widths at the same time, and calculates the columns that were not saved again. This takes about as long as calculating the maximums up to the square board. Each time it has gone back through one board column it prints a line with the width that is left, how long that took, how many columns it is following (the ones that can still become a solution) and the memory.
+    Only used for the combination of [--count\_chains](#count_chains) and [--solution](#solution). In that case the program saves part of the columns while calculating the maximums. After that it goes back from the right edge of the board to the left, for all board widths at the same time, and calculates the columns that were not saved again. This takes at most about as long as calculating the maximums. Each time it has gone back through one board column it prints a line with the width that is left, how long that took, how many columns it is following (the ones that can still become a solution) and the memory.
+
+    For most heights the complete column set repeats well before the square board. If at least one more repeat fits on the board the program calculates that, checks that the columns are the same again and saves all of them. These are then used for all larger widths, both for the maximums and while going back. No line is printed for these widths since they are not calculated.
 
     The columns are saved in a file in the current directory, or in the directory given by this option. If the directory is an empty string (`--solution_directory ""`) they are kept in memory. The file is compressed if the program was compiled with zstd. Its name is removed immediately after creating it, so you will not see the file and it is always gone when the program stops, however that happens. The program tells how many bytes it needed, and how long the threads on average waited for reading and writing the file.
 
@@ -115,6 +117,8 @@ If no arguments are given it runs for all board heights from 1 to the maximum su
     Determine the general rule. This means the program keeps widening the board until the exact same column topology set repeats. Since each column topology set follows exactly from the previous one this means from now on the columns keep repeating with a fixed growth pattern of the liberties.
 
     By default the column sets are only compared using their hash signature. In principle this could give a false positive. While this is insanely unlikely (the chance your computer makes a mistake is higher), you can force a complete set compare by giving the [paranoid option](#paranoid).
+
+    The combination of [--count\_chains](#count_chains) and [--solution](#solution) always uses such a repeat, also with `--nogeneralize`. That option then only means that the rule is not printed and that the program does not go on past the square board to look for it.
 
 - --paranoid &lt;file>
 
