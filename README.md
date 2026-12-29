@@ -39,6 +39,10 @@ The program needs
 
   On [debian linux][debian] install with `apt install libzstd-dev`. It is only used to compress the columns that `--count_chains --solution` saves on disk
 
+* Optionally [PerlIO::gzip][perlio-gzip]
+
+  On [debian linux][debian] install with `apt install libperlio-gzip-perl`. It is only needed for `--paranoid` with a file name ending in `.gz`
+
 * Optionally [lockless malloc][lockless]
 
   There is no debian package, instead follow [these instructions][llmalloc]
@@ -602,6 +606,7 @@ This code exactly duplicates the results table. In fact it's used in the *count_
 [gperftools]: https://github.com/gperftools/gperftools
 [jemalloc]: http://jemalloc.net/
 [zstd]: https://facebook.github.io/zstd/
+[perlio-gzip]: https://metacpan.org/pod/PerlIO::gzip
 [lockless]: https://locklessinc.com/
 [llmalloc]: https://locklessinc.com/install_linux.shtml
 [19x19]: http://i.imgur.com/m4YhgzI.png
