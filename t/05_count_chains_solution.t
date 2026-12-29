@@ -3,7 +3,7 @@
 use strict;
 use warnings;
 
-use Test::More tests => 38;
+use Test::More tests => 106;
 use FindBin qw($Bin);
 use File::Temp qw(tempdir);
 use Go::CountLiberties;
@@ -14,7 +14,7 @@ sub count_liberties {
     local $ENV{PERL5LIB} = join(":", $Bin, @INC);
     local $ENV{WRONG_BOARDS} = $wrong_boards;
     my @load = defined $wrong_boards ? "-MWrongBoards" : ();
-    my $output = `$^X @load $Bin/../bin/count_liberties --norestart --quiet --count_chains --solution @arguments 2>&1`;
+    my $output = `$^X @load $Bin/../bin/count_liberties --norestart --count_chains --solution @arguments 2>&1`;
     return $? >> 8, $output;
 }
 
@@ -59,6 +59,7 @@ sub find_boards {
 }
 
 my $directory = tempdir(CLEANUP => 1);
+my $max_width = 20;
 for my $height (1..12) {
     my $counter = Go::CountLiberties::CountChains->new($height, 3);
     my (@maximums, @boards);
@@ -66,14 +67,17 @@ for my $height (1..12) {
     # in memory
     for my $extra_liberties (0, 1) {
         $counter->extra_liberties($extra_liberties);
-        $counter->save_for_boards($extra_liberties ? "" : $directory, $height, @maximums);
-        for my $width (1..$height) {
+        $counter->save_for_boards($extra_liberties ? "" : $directory, $max_width, @maximums);
+        for my $width (1..$max_width) {
             $counter->add_board_column;
             push @maximums, $counter->maximum if !$extra_liberties;
         }
+        # The columns of all these heights repeat early enough
+        cmp_ok($counter->repeated_width, ">", 0,
+               "Width $max_width of height $height is not calculated, $extra_liberties extra liberties");
         my @wrong;
-        my @found = find_boards($counter, $height);
-        for my $width (1..$height) {
+        my @found = find_boards($counter, $max_width);
+        for my $width (1..$max_width) {
             my ($is_one_group, @board) = @{$found[$width-1]};
             my ($nr_groups, $nr_liberties) = groups_and_liberties($height, \@board);
             push @wrong, "width $width: $nr_groups groups, $nr_liberties liberties" if
@@ -82,6 +86,23 @@ for my $height (1..12) {
         }
         is("@wrong", "", "Boards of height $height, $extra_liberties extra liberties");
     }
+    # Without saving anything every width is calculated
+    $counter->clear;
+    $counter->extra_liberties(0);
+    my (@calculated, $nr_repeated);
+    for (1..$max_width) {
+        $counter->add_board_column;
+        push @calculated, $counter->maximum;
+        ++$nr_repeated if $counter->repeated_width;
+    }
+    is($nr_repeated, undef, "All widths of height $height are calculated");
+    is("@maximums", "@calculated", "Repeated columns have the right maximums for height $height");
+    # Wanted liberties that do not repeat
+    ++$maximums[-1];
+    $counter->clear;
+    $counter->save_for_boards("", $max_width, @maximums);
+    $counter->add_board_column for 1..$max_width;
+    is($counter->repeated_width, 0, "Width $max_width of height $height is calculated if its wanted liberties do not repeat");
     # Same result with another number of threads
     if ($height % 4 == 0) {
         my @found;
@@ -103,6 +124,14 @@ like($@, qr{Could not create a file in directory '\Q$directory\E/missing'}, "Dir
 my ($exit_code, $output) = count_liberties(undef, "--solution_directory", $directory, 5, 7);
 is($exit_code, 0, "count_liberties makes boards");
 is(() = $output =~ /^Solution \d+x\d+: \d+ liberties$/mg, 5+6+7, "A board for every width");
+
+for my $generalize ("--generalize", "--nogeneralize") {
+    ($exit_code, $output) = count_liberties(undef, "--solution_directory ''", $generalize, 16);
+    is($exit_code, 0, "count_liberties makes boards of height 16 with $generalize");
+    like($output, qr/^ width 16: 161 \(not calculated, repeats width 13 with 31 more liberties\)$/m, "Shows which width is repeated");
+    is(() = $output =~ /General rule/g, $generalize eq "--generalize" ? 1 : 0, "Rule with $generalize");
+    is(() = $output =~ /^Solution \d+x16: \d+ liberties$/mg, 16, "A board for every width");
+}
 
 ($exit_code, $output) = count_liberties("first", "--solution_directory ''", 4);
 is($exit_code, 0, "The second search finds the group");

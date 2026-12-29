@@ -4557,6 +4557,54 @@ CountLiberties::~CountLiberties() {
  every step is done twice, but only about 2 * sqrt(number of steps) column sets
  are saved at the same time.
 
+ Most heights need less since the columns repeat before the board is a square.
+ Suppose the columns at the right edge of width 12 are the same as those of width
+ 9, and the board must become 19 wide. Then widths 13 to 15 are calculated while
+ saving the columns after every step. Width 15 must again have the same columns.
+ The columns after any later step are the same as those one or more times 3 board
+ columns earlier, so nothing is calculated for widths 16 to 19. They have the
+ same best columns at the right edge as widths 13 to 15, with the liberties that
+ are added by each repeat. Going back uses the saved columns again and again until
+ width 9. The columns of the smaller widths are found as described above.
+
+ Proof that this gives the same result as calculating every width. The relative
+ columns after a step are the columns with their shortfall, so without knowing how
+ many liberties the best one has.
+
+   1. The relative columns after a step only depend on the relative columns before
+      it and on which pair of points is added, from the second board column on.
+      Making columns, comparing them, only keeping one of a column and its upside
+      down version, and extra_liberties(E) with the same E all only use
+      differences in liberties. The rules of PRUNE_SIDES need to know if the point
+      at the left is open, which is a part of each column. Two things are different
+      in the first board column: PRUNE_SIDES does not apply and the empty board is
+      not dropped at the end.
+   2. The increase in the liberties of the best column during a step also only
+      depends on these.
+   3. Let the relative columns at the right edge of widths a and a+p be the same.
+      a is at least 1, so all steps after width a are at least in the second board
+      column. By 1 the relative columns after each number of steps after width a
+      are the same as those after that number of steps after width a+p. That
+      includes the ones halfway through a board column. By 2 the liberties of the
+      best column differ by the same amount for all these steps. So everything
+      after width a repeats every p board columns.
+   4. The right edge of a width uses the columns with 1 chain and the wanted number
+      of liberties. For the maximum the relative columns decide which these are. If
+      wanted liberties are given the repeat is only used if these also increase by
+      the liberties of one repeat.
+   5. Going back over a step uses the relative columns before the step, the
+      increase in the liberties of the best column, the pair of points, the rules
+      of PRUNE_SIDES and what was found up to there. By 3 these are the same if the
+      columns come from one or more repeats earlier. So the search follows exactly
+      the same columns.
+
+ So this is correct with and without PRUNE_SIDES, and also for the search with
+ extra_liberties(E). The only assumption is that columns with the same signature
+ and the same number of columns are the same (--paranoid really compares them). If
+ that were wrong a width could get a wrong maximum. Then the search most likely
+ finds no board for it, and it never results in a wrong board since the liberties
+ of every board are counted again.
+
  It can happen that none of the best columns comes from a single group: it was
  dropped for an equally good column that does not. For that the search can be
  repeated with extra_liberties(E), E >= 1. A column is then only dropped if the
@@ -4638,8 +4686,14 @@ class CountChains {
 
     // Go back to the empty board
     void clear();
-    // Add the next board column at the right
+    // Add the next board column at the right. If the columns repeat and enough was
+    // saved for boards, this only looks up the result. See repeated_width()
     void add_board_column();
+    // 0 if the last board column was calculated. Otherwise the calculated width
+    // that has the same columns
+    uint repeated_width() const {
+        return save_width_ && width_ > last_calculated_width() ? calculated_width(width_) : 0;
+    }
 
     uint height() const { return height_; }
     // Width of the board up to now
@@ -4817,6 +4871,14 @@ class CountChains {
         // False once it is known that there is no single group. Then any board is
         // good and there is only one right part
         bool one_group;
+        std::vector<RightPart> right_parts;
+    };
+    // About the columns after the last step of a board column
+    struct RightEdge {
+        uint64_t signature;
+        size_t nr_columns;
+        int maximum;
+        // The columns with 1 chain and the wanted number of liberties
         std::vector<RightPart> right_parts;
     };
     // Runs functions on all threads
@@ -5016,9 +5078,36 @@ class CountChains {
     // nr_steps is the number of steps done since the empty board
     void save_columns(size_t nr_steps);
     void make_columns_after(size_t nr_steps);
-    // Make the last saved column set the current one
-    void load_saved_columns();
+    // Make a saved column set the current one
+    void load_saved_columns(SavedColumnSet const& saved);
     void forget_last_saved_columns();
+    // How many liberties a board of this width must have
+    int wanted_liberties(uint width) const {
+        return width <= wanted_liberties_.size() ? wanted_liberties_[width-1] : right_edges_[width-1].maximum;
+    }
+    // Look if the last board column has the same columns as an earlier one
+    void find_repeat();
+    // Check that the board columns that were calculated after finding a repeat
+    // are the same as those before it
+    void check_repeat() const;
+    // Add a board column that is the same as an earlier one
+    void repeat_board_column();
+    // After this width nothing needs to be calculated
+    uint last_calculated_width() const {
+        return repeat_period_ ? first_repeated_width_ + 2 * repeat_period_ : UINT_MAX;
+    }
+    // The width in the last calculated period that has the same columns as this
+    // higher width
+    uint calculated_width(uint width) const {
+        return last_calculated_width() - (repeat_period_-1) +
+            (width - last_calculated_width() - 1) % repeat_period_;
+    }
+    int liberties_per_repeat() const {
+        size_t nr_steps = first_repeated_width_ * point_pairs_.size();
+        return
+            reference_liberties_after_[nr_steps + repeat_period_ * point_pairs_.size()] -
+            reference_liberties_after_[nr_steps];
+    }
     // The columns with 1 chain and this number of liberties at the right edge
     std::vector<RightPart> right_edge_parts(int liberties);
     RightPart upside_down_right_part(RightPart const& right_part) const;
@@ -5072,6 +5161,9 @@ class CountChains {
     std::unique_ptr<NamelessFile> file_;
     // The last one is always at the end of the used part of the file
     std::vector<SavedColumnSet> saved_column_sets_;
+    // Width first_repeated_width_ + repeat_period_ has the same columns as
+    // first_repeated_width_. repeat_period_ is 0 if this is not used
+    uint first_repeated_width_ = 0, repeat_period_ = 0;
     std::atomic<size_t> end_offset_;
     size_t peak_saved_bytes_ = 0;
     // Time in reads and writes of saved columns, summed over all threads
@@ -5080,7 +5172,7 @@ class CountChains {
     std::vector<int> reference_liberties_after_;
     // Index is the width - 1
     std::vector<int> wanted_liberties_;
-    std::vector<std::vector<RightPart>> right_edge_by_width_;
+    std::vector<RightEdge> right_edges_;
 
     // The search for boards
     std::vector<uint> board_widths_;
@@ -5952,20 +6044,29 @@ void CountChains::do_step(size_t pair_nr) {
 }
 
 void CountChains::add_board_column() try {
+    if (save_width_ && width_ >= last_calculated_width()) {
+        repeat_board_column();
+        return;
+    }
     ++width_;
     nr_points_done_ = 0;
     for (size_t pair_nr = 0; pair_nr < point_pairs_.size(); ++pair_nr) {
         if (width_ <= save_width_) {
             size_t nr_steps = (width_-1) * point_pairs_.size() + pair_nr;
-            if (nr_steps % save_interval_ == 0) save_columns(nr_steps);
+            if (repeat_period_ || nr_steps % save_interval_ == 0) save_columns(nr_steps);
         }
         do_step(pair_nr);
         if (width_ <= save_width_)
             reference_liberties_after_.emplace_back(reference_liberties_);
     }
-    if (width_ <= save_width_)
-        right_edge_by_width_.emplace_back
-            (right_edge_parts(width_ <= wanted_liberties_.size() ? wanted_liberties_[width_-1] : maximum_));
+    if (width_ <= save_width_) {
+        right_edges_.emplace_back(RightEdge{signature_, nr_columns_, maximum_, {}});
+        right_edges_.back().right_parts = right_edge_parts(wanted_liberties(width_));
+        if (!repeat_period_)
+            find_repeat();
+        else if (width_ == last_calculated_width())
+            check_repeat();
+    }
 } catch(std::bad_alloc const&) {
     throw std::runtime_error("Not enough memory at " + board_position());
 }
@@ -6110,8 +6211,7 @@ void CountChains::save_columns(size_t nr_steps) {
     peak_saved_bytes_ = std::max<size_t>(peak_saved_bytes_, end_offset_);
 }
 
-void CountChains::load_saved_columns() {
-    auto const& saved = saved_column_sets_.back();
+void CountChains::load_saved_columns(SavedColumnSet const& saved) {
     for (auto& columns: columns_.by_lower_rows) release_columns(columns);
     columns_.nr_if_many.clear();
     std::atomic<size_t> next_part{0}, nr_loaded{0};
@@ -6210,7 +6310,72 @@ void CountChains::save_for_boards(std::string const& directory, uint width,
     peak_saved_bytes_ = 0;
     reference_liberties_after_.assign(1, reference_liberties_);
     wanted_liberties_ = wanted_liberties;
-    right_edge_by_width_.clear();
+    right_edges_.clear();
+    repeat_period_ = 0;
+}
+
+void CountChains::find_repeat() {
+    auto const& last = right_edges_.back();
+    if (last.maximum < 0) return;
+    uint first_width = width_-1;
+    while (first_width && (right_edges_[first_width-1].signature  != last.signature ||
+                           right_edges_[first_width-1].nr_columns != last.nr_columns))
+        --first_width;
+    // Repeating is only useful if a whole period still fits
+    if (!first_width || width_ + (width_ - first_width) > save_width_) return;
+
+    first_repeated_width_ = first_width;
+    repeat_period_ = width_ - first_width;
+    // The wanted liberties must repeat too, otherwise other columns are needed at
+    // the right edge
+    for (uint width = last_calculated_width()+1; width <= wanted_liberties_.size(); ++width)
+        if (wanted_liberties_[width-1] != wanted_liberties_[width-repeat_period_-1] + liberties_per_repeat()) {
+            repeat_period_ = 0;
+            return;
+        }
+    // The columns that will be saved now can be used for these
+    size_t first_step = first_repeated_width_ * point_pairs_.size();
+    while (saved_column_sets_.back().nr_steps >= first_step) forget_last_saved_columns();
+}
+
+void CountChains::check_repeat() const {
+    for (uint width = first_repeated_width_; width <= first_repeated_width_ + repeat_period_; ++width) {
+        auto const& first  = right_edges_[width-1];
+        auto const& second = right_edges_[width-1 + repeat_period_];
+        if (first.signature  != second.signature  ||
+            first.nr_columns != second.nr_columns ||
+            first.maximum + liberties_per_repeat() != second.maximum)
+            throw std::logic_error("Width " + std::to_string(width + repeat_period_) +
+                                   " does not have the same columns as width " + std::to_string(width));
+    }
+}
+
+void CountChains::repeat_board_column() {
+    ++width_;
+    // Copies, since adding the result can move the originals
+    auto right_edge = right_edges_[width_-1 - repeat_period_];
+    right_edge.maximum += liberties_per_repeat();
+    for (size_t i=0; i<point_pairs_.size(); ++i) {
+        int reference_liberties = reference_liberties_after_[reference_liberties_after_.size() - repeat_period_ * point_pairs_.size()];
+        reference_liberties_after_.emplace_back(reference_liberties + liberties_per_repeat());
+    }
+    reference_liberties_ = reference_liberties_after_.back();
+    nr_columns_ = right_edge.nr_columns;
+    signature_  = right_edge.signature;
+    maximum_    = right_edge.maximum;
+
+    // The maximum must really be there: a column with 1 chain and that many
+    // liberties. With wanted liberties it is possible that there is none
+    bool has_maximum = false;
+    for (auto const& right_part: right_edge.right_parts)
+        if (nr_chains_of(right_part.column) == 1 &&
+            reference_liberties_ - static_cast<int>(shortfall(right_part.column)) == maximum_)
+            has_maximum = true;
+    if (!has_maximum && wanted_liberties_.empty())
+        throw std::logic_error("Width " + std::to_string(width_) + " repeats width " +
+                               std::to_string(repeated_width()) + " but that has no column with 1 chain and " +
+                               std::to_string(maximum_) + " liberties");
+    right_edges_.emplace_back(std::move(right_edge));
 }
 
 auto CountChains::right_edge_parts(int liberties) -> std::vector<RightPart> {
@@ -6400,9 +6565,17 @@ void CountChains::go_back(std::vector<BoardSearch>& searches, size_t step) {
 
 // Make the columns after this many steps the current ones
 void CountChains::make_columns_after(size_t nr_steps) {
+    size_t nr_first_steps = first_repeated_width_ * point_pairs_.size();
+    if (right_edges_.size() >= last_calculated_width() && nr_steps >= nr_first_steps) {
+        // The last saved column sets are those of all steps of one period
+        size_t nr_period_steps = repeat_period_ * point_pairs_.size();
+        load_saved_columns(saved_column_sets_[saved_column_sets_.size() - nr_period_steps +
+                                              (nr_steps - nr_first_steps) % nr_period_steps]);
+        return;
+    }
     while (saved_column_sets_.back().nr_steps > nr_steps) forget_last_saved_columns();
     if (current_nr_steps_ == nr_steps) return;
-    load_saved_columns();
+    load_saved_columns(saved_column_sets_.back());
     current_nr_steps_ = saved_column_sets_.back().nr_steps;
     while (current_nr_steps_ < nr_steps) {
         // Also save the ones in between since these are needed next
@@ -6421,7 +6594,7 @@ void CountChains::make_columns_after(size_t nr_steps) {
 void CountChains::start_boards(std::vector<uint> const& widths) {
     uint max_width = 0;
     for (auto width: widths) {
-        if (width < 1 || width > right_edge_by_width_.size())
+        if (width < 1 || width > right_edges_.size())
             throw std::out_of_range("Nothing was saved for a board of width " + std::to_string(width));
         max_width = std::max(max_width, width);
     }
@@ -6437,7 +6610,7 @@ uint CountChains::go_back_board_column() {
     uint search_width = nr_steps_to_do_ / point_pairs_.size();
     for (auto width: board_widths_)
         if (width == search_width)
-            searches_.emplace_back(BoardSearch{width, true, right_edge_by_width_[width-1]});
+            searches_.emplace_back(BoardSearch{width, true, right_edges_[width-1].right_parts});
     for (size_t i=0; i<point_pairs_.size(); ++i) {
         --nr_steps_to_do_;
         make_columns_after(nr_steps_to_do_);
@@ -7290,6 +7463,11 @@ CountChains::height()
 unsigned int
 CountChains::width()
 
+# 0 if the last board column was calculated, otherwise the calculated width that
+# has the same columns
+unsigned int
+CountChains::repeated_width()
+
 UV
 CountChains::nr_classes()
   CODE:
@@ -7310,6 +7488,7 @@ CountChains::nr_entries(UV pattern=0)
   CODE:
     if (items > 1) {
         if (pattern >= THIS->nr_patterns()) croak("pattern too large");
+        if (THIS->repeated_width()) croak("These columns were not calculated");
         RETVAL = THIS->nr_columns(pattern);
     } else
         RETVAL = THIS->nr_columns();
@@ -7327,6 +7506,7 @@ SV*
 CountChains::raw_class_bits(UV pattern)
   CODE:
     if (pattern >= THIS->nr_patterns()) croak("pattern too large");
+    if (THIS->repeated_width()) croak("These columns were not calculated");
     STRLEN nr_bytes = THIS->nr_columns(pattern) * THIS->bytes_per_column();
     RETVAL = newSV(nr_bytes+1);
     SvPOK_on(RETVAL);
