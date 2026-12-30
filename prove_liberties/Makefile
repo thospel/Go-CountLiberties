@@ -21,6 +21,7 @@ test: prove_liberties test_small_boards check_lowest_change
 	./prove_liberties --quiet 7 8 10 11 13 14 16 17
 	./prove_liberties --quiet --equal 6 9 12 15 18 21
 	./prove_liberties --quiet --equal 7 8 10 11 13 14
+	./prove_liberties --quiet --equal --less_memory 8 10 17
 	./prove_liberties --quiet --solution 18
 	./prove_liberties --quiet --solution --width 22 24
 
