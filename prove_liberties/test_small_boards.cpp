@@ -201,6 +201,26 @@ static void test_board_size(int height, int width) {
            width, height, nr_groups, nr_with_edge_stones);
 }
 
+// The columns after half a board must be the same without looking ahead, when
+// only columns with too much waste are dropped. Except for finished groups: by
+// lemma 6 these are not needed, and only looking ahead drops them
+struct HalfBoardTest {
+    static void run(int height) {
+        Prover<uint64_t> prover(height, true, true), without_look_ahead(height, true, true);
+        prover.make_first_half_board();
+        auto is_kept = [&](Column const& column, int) { return column.waste <= without_look_ahead.limit_; };
+        without_look_ahead.add_first_board_column(is_kept);
+        for (int width = 2; width <= without_look_ahead.half_width_; ++width)
+            without_look_ahead.add_board_column(is_kept);
+        auto& all_columns = without_look_ahead.columns_;
+        all_columns.erase(std::remove_if(all_columns.begin(), all_columns.end(), [&](uint64_t packed) {
+            return prover.stones(packed) == 0;
+        }), all_columns.end());
+        check(prover.columns_ == all_columns, "looking ahead changes the columns after half a board", height, 0, 0);
+        printf("Height %d: %zu columns after half a board\n", height, prover.columns_.size());
+    }
+};
+
 int main() {
     test_board_size(4, 4);
     test_board_size(4, 5);
@@ -209,6 +229,7 @@ int main() {
     test_board_size(7, 3);
     test_board_size(4, 6);
     test_board_size(6, 4);
+    for (int height: { 6, 9, 12, 15, 18, 21 }) HalfBoardTest::run(height);
     // Normally only used for higher boards
     check(Prover<unsigned __int128>(18, false, true).run(), "not proven with 128 bits", 18, 0, 0);
     printf(nr_errors ? "%ld ERRORS\n" : "No errors\n", nr_errors);
