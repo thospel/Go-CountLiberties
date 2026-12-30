@@ -25,14 +25,14 @@ Other heights, from 7 up:
 
 | height | time | memory |
 |---|---|---|
-| 16 | 0.8 s | 23 MB |
-| 19 | 5 s | 57 MB |
-| 20 | 11 s | 0.1 GB |
-| 22 | 45 s | 0.2 GB |
-| 23 | 110 s | 0.4 GB |
-| 25 | about 10 minutes | 0.8 GB |
+| 16 | 0.6 s | 18 MB |
+| 19 | 3 s | 36 MB |
+| 20 | 7 s | 63 MB |
+| 22 | 26 s | 0.12 GB |
+| 23 | 68 s | 0.23 GB |
+| 25 | 6 minutes | 0.6 GB |
 
-For these heights long lists of columns are stored in files in the current directory. `--list_directory` chooses another directory, and with `--list_directory ""` they stay in memory. The files are never visible and disappear when the program stops, also after a crash. `--less_memory` uses less memory, but it takes more time: height 22 in 63 s with 0.1 GB, and height 23 in 220 s with 0.15 GB.
+For these heights long lists of columns are stored in files in the current directory. `--list_directory` chooses another directory, and with `--list_directory ""` they stay in memory. The files are never visible and disappear when the program stops, also after a crash. `--less_memory` uses less memory, but it takes more time: height 22 in 40 s with 0.09 GB, and height 23 in 110 s with 0.15 GB.
 
 By default the program uses all processors. `--threads` leaves some for other programs. On a computer that does nothing else `OMP_WAIT_POLICY=active ./prove_liberties ...` can be a few percent faster, but it is more than 10 times slower if other programs also use the processors.
 
@@ -254,8 +254,8 @@ Let `B = h-3`, the highest of these.
 
 - `a(c)` be the relative waste `w(X) - c` of the first `c` board columns X of H;
 - `k(c)` the number of chains in these, `r(c)` the number of series of adjacent stones in their front;
-- `q(c) = a(c) + k(c)`;
-- `a'(c)`, `k'(c)`, `r'(c)` and `q'(c)` the same for H turned by 180 degrees.
+- `p(c) = 2a(c) + 2k(c) - r(c)`, the **sum**;
+- `a'(c)`, `k'(c)`, `r'(c)` and `p'(c)` the same for H turned by 180 degrees.
 
 **Lemma 9.** H has a stone in every board column `c` with `2 <= c < n`, and `k(c) <= r(c)` for every `c` with `1 <= c < n`.
 
@@ -263,37 +263,40 @@ Let `B = h-3`, the highest of these.
 
 If some chain of the first `c` board columns has no stone in the front it is the complete group, and then there is no stone in the front at all. For `c >= 2` that is not possible, and for `c = 1` the front has all stones. So every chain has a stone in the front, and 2 chains are never in the same series. ∎
 
-### How much the relative waste can drop
+### How much the sum can go down
 
-In the middle of a board some board columns waste less than 1, so the relative waste can go down. To set a limit for half a board it must be known by how much.
+In the middle of a board some board columns waste less than 1, so the relative waste can go down. To set a limit for half a board it must be known how much the sum can go down.
 
-Look at a **strip**: the board columns after board column `i` until some later `j < n`. Count for its points
+**Lemma 10.** `p(j) >= p(i) - 3` for all `1 <= i < j < n` if there is a stone in board column `i`.
 
-- the waste, by the table in section 3;
-- +1 for every stone that starts a chain;
-- for a stone with stones at its left and above: +2 if that completes a solid square of 2 by 2 stones, since that is always a loop. Otherwise -1, as if it always joins 2 chains.
+*Proof.* Look at one board column, between an old front F and a new front G. Count for its points
 
-Let `v` be this sum minus the number of board columns of the strip. It depends on the stones alone, not on which are connected, and it is never more than what really happens (a loop is +2 and a join is -1):
+- 2 times the waste, by the table in section 3;
+- +2 for every stone that starts a chain;
+- for a stone with stones at its left and above: +4 if that completes a solid square of 2 by 2 stones, since that is always a loop. Otherwise -2, as if it always joins 2 chains;
 
-    v <= q(j) - q(i)
+and then subtract 2 for the complete board column, subtract the number of series of G and add the number of series of F. Let `v` be the result. It depends on the stones alone, not on which are connected, and it is never more than the real change of the sum, since a loop is +4 and a join is -2.
 
-The program calculates a constant C as follows. Everything is allowed as the front at the left of a strip, and the first board column may waste any amount. From there it adds board columns, with the rules of section 3 for the edge rows. For each front (stones, open points, joined point) it only keeps the lowest `v`, since everything that follows is the same. After each complete board column it drops the fronts with `v >= r - 1`, where `r` is the number of series of the front. This goes on until the fronts repeat. C is the highest `r - 1 - v` of all the fronts that were not dropped. That is at least 1.
+Suppose there is a number `V(F)` for every front F with a stone, so that
 
-**Lemma 10.** `r(j) + q(i) - q(j) <= C + 1` for all `1 <= i < j < n`.
+    -3 <= V(F) <= 0
+    V(F) <= v + V(G)    for every board column between fronts F and G with a stone
 
-*Proof.* Suppose this is not true for some `j`. Take the highest `i` for which it is not true, and the strip after board column `i`. If the program dropped its front after some board column `m` between `i` and `j`, then `q(m) - q(i) >= v >= r(m) - 1`. By lemma 9 `r(m) >= 1`, so `q(m) >= q(i)`, and the lemma is not true for `m` and `j` either. But `i` was the highest. So the program had this strip until `j`. If it dropped the front there, `q(j) - q(i) >= r(j) - 1`, and the left side is at most 1. Otherwise `r(j) - 1 - v <= C`, and `v <= q(j) - q(i)`. ∎
+By lemma 9 all fronts from `i` to `j` have a stone. Adding the second line for the board columns after `i` gives `V(front i) <= p(j) - p(i) + V(front j)`. So `p(j) - p(i) >= V(front i) - V(front j) >= -3`.
 
-**Looking ahead.** A front does not have to be kept if everything that follows from it is dropped. So the program looks ahead 5 board columns with the tables of "Looking ahead with the sum" below. It drops a front if after some number of board columns `v - r` is certainly more than -2, unless a front with `r - 1 - v` higher than expected may be possible before that. For the expected number it takes `h/3` rounded down plus 1. If C is more than that this can't be missed, and then the calculation is done again with the number that was found. If nothing higher is found it uses the expected number. Lemma 10 is also true for a number that is higher than C.
+It remains to show that there are such numbers for every height. They are given by the table in `lowest_change.txt`. That reads a front row by row from the top. It has 332 nodes, and the next point of the front (liberty, open or stone) leads from one node to the next one. The node after the last row has `V(F)`. So the same table is for every height.
 
-**The first board column.** Most first board columns are dropped by looking ahead. To avoid making all of these the program first makes the top halves and the bottom halves of the first board column, with the same division into 2 strips as in the tables. A bottom half depends on the last point of the top half and the point at the left of that one, so there is a list of bottom halves for each of these. The sums for looking ahead are a number for the top half plus one for the bottom half. Bottom halves for which all these numbers are equal are put in one group. So for each top half only a few groups have to be tried, and only fronts that are not dropped are made.
+`check_lowest_change` checks both lines for all heights together. The first one is a look at the table. For the second one it goes through the rows of a board column. What matters for the rows below is only: the nodes for the old and the new front, the last point of both and if the newest point is joined, if the fronts have a stone yet, the number of rows modulo 3, and which of the rows with their own rules (the top row, the second one, the last 2 rows) this is. These are about 92,000 situations. For each of them it calculates the lowest `v` of all series of rows that lead to it, with the shortest path method: go on until nothing gets lower. In the last row it compares `V(F)` with that lowest `v` plus `V(G)`. A board can have any number of rows between the second one and the last 2, so this covers every height from 4 that is not a multiple of 3. It takes 0.1 seconds. ∎
 
-**Upside down.** A strip upside down is also a strip. So of a front and its upside down version one is stored.
+It does not matter how the table was found. (The lowest possible change after each front was calculated for the heights up to 17, and fronts were read row by row. Two series of upper rows for which the results are equal for everything that can follow, up to 6 rows, lead to the same node.) The 3 can't be lower: at every height from 4 to 17 that was tried the sum of some fronts really goes down by 3 in this count.
+
+For multiples of 3 this is not possible, there the sum goes down by 2 for every board column.
 
 ### Limits
 
-Let `X = (B+C)/2` rounded down, plus 1, so that `2X >= B+C+1`, and let `m = 2X-B`. (Everything below is also true for a higher X. With `--less_memory` it is 1 higher.) The first `c` board columns of H, with `r` series, `k` chains and relative waste `a`, are **within the limit** if
+Let `X = B+2`. (Everything below is also true for a higher X. With `--less_memory` it is 4 higher.) The first `c` board columns of H are **within the limit** if
 
-    a + k - max(0, r - m) <= X
+    p(c) <= X
 
 First a lemma about the cut in the middle. A **stretch** is a series of adjacent rows in which both parts have a stone at the cut.
 
@@ -307,23 +310,19 @@ Suppose 2 stretches after each other are in the same series of the first part. T
 
 **Lemma 12.** Let `t` be the lowest number of board columns `c < n` for which H is not within the limit, or `n` if there is none. Let `t'` be the same for the turned H. Then `t + t' > n`.
 
-*Proof.* Suppose `t + t' <= n`. Cut H after `j = n-t'` board columns, so `t <= j < n`. By lemma 5 `a(j) + a'(t') + cost <= B`. With lemma 11 this gives
+*Proof.* First cut H after any number `j` of board columns, `1 <= j < n`. By lemma 5 `a(j) + a'(n-j) + cost <= B`. Adding the 2 parts of lemma 11 gives `2k(j) + 2k'(n-j) - 2 cost <= r(j) + r'(n-j) + 2`. So
 
-    q(j) + q'(t') <= B + 1 + r    for r = r(j) and also for r = r'(t')
+    p(j) + p'(n-j) <= 2B + 2
 
-The turned part is not within the limit, so `q'(t') >= X + 1 + max(0, r'(t') - m)`.
-
-*If t = j*: in the same way `q(j) >= X + 1 + max(0, r(j) - m)`. With `r(j) <= m + max(0, r(j) - m)` follows `2X + 2 <= B + 1 + m`. But `B + m = 2X`.
-
-*If t < j*: `q(t) >= X+1`, and by lemma 10 `q(j) >= q(t) + r(j) - C - 1`. So `2X + 2 + r(j) - C - 1 <= B + 1 + r(j)`, or `2X <= B + C`. But `2X >= B+C+1`. ∎
+Now suppose `t + t' <= n`. Take `j = n-t'`, so `t <= j < n`. The turned part is not within the limit, so `p'(t') >= X+1`. If `t = j` also `p(j) >= X+1`. Otherwise `p(t) >= X+1`. Then there is a stone in board column `t`, since for `t = 1` without a stone `p(1) = -2`, and for `t > 1` there is one by lemma 9. So by lemma 10 `p(j) >= X-2`. In both cases `p(j) + p'(t') >= 2X-1 = 2B+3`. ∎
 
 So `t` or `t'` is more than `n/2`. Turn H if necessary, so that `t >= t'`. Then `t > n/2`. Let `d = n-t`, so `d < t'` and `d < t`. This gives
 
 1. for every `c < t` the first `c` board columns are within the limit;
 2. for every `c <= d` the first `c` board columns of the turned H are within the limit;
-3. if `d > 0`: `a(t) + k(t) >= X+1`. (This is also true if `r(t) > m`.)
+3. if `d > 0`: `p(t) >= X+1`.
 
-Within the limit also means that `a <= X-1`, or `a + k - r + m <= X`. The program uses that for the tables of section 5, which look at the waste alone.
+Within the limit also means that `2a + 2 - r <= X`, because there is at least 1 chain.
 
 ### Covered columns
 
@@ -352,7 +351,7 @@ Let X be the first points of a lean group. Column F is **good for** X if
 
 **Lemma 14.** If F is good for X the waste of F is at most that of X, and each extra stone in the front of F lowers it by at least 1 more. If X is a number of complete board columns that is within the limit, F is within the limit too.
 
-*Proof.* F has at most as many chains as X. Let there be `p` open points of X that are not open in F. Then F has at least `p` more liberties, which is `3p` in `3L`, and at most `p` fewer open points, which is `2p`. So the waste of F is lower by at least the number of extra stones. For the limit: every extra stone can lower the number of series by at most 1, so it raises `-max(0, r - m)` by at most 1, and it lowers the waste by at least 1. ∎
+*Proof.* F has at most as many chains as X. Let there be `p` open points of X that are not open in F. Then F has at least `p` more liberties, which is `3p` in `3L`, and at most `p` fewer open points, which is `2p`. So the waste of F is lower by at least the number of extra stones. For the limit: every extra stone can lower the number of series by at most 1, so it raises `-r` by at most 1, and it lowers `2a` by at least 2. ∎
 
 Column F **covers** column G if
 
@@ -375,9 +374,9 @@ It doesn't matter when covered columns are dropped. The program does it after ev
 
 ### Looking ahead with the sum
 
-The tables of section 5 look at the waste and use only that the number of chains must fit in the end. For a limit on waste plus chains there is a simpler table. For every added point the waste plus the change of the number of chains depends only on the points themselves, if a stone between two others counts -1, or +2 if it completes a solid square, as for `v` above. So for each front of a strip of rows one number is enough: the lowest sum until the target. There is a second table for that sum minus the number of series of stones in the front at the target. The strips overlap as in section 5, and what is not known is guessed in the same way, so the sum over the strips is never more than for a real group. The column can be dropped if the first one is above `X` and the second one is above `X-m`, each with the waste and the chains that the column already has.
+The tables of section 5 look at the waste and use only that the number of chains must fit in the end. For a limit on the sum there is a simpler table. For every added point 2 times the waste plus 2 times the change of the number of chains depends only on the points themselves, if a stone between two others counts -2, or +4 if it completes a solid square, as for `v` above. The number of series in the front at the target is subtracted. So for each front of a strip of rows one number is enough: the lowest result until the target. The strips overlap as in section 5, and what is not known is guessed in the same way, so the sum over the strips is never more than for a real group. The column can be dropped if this is above `X`, together with 2 times the relative waste and 2 times the number of chains that the column already has.
 
-For heights that are not a multiple of 3 the program divides the rows into 3 strips. With `--less_memory` there are 4 strips for all other tables.
+There is a second table without the chains, so for `2a - r`. With that the column can be dropped if `2a + 2 - r` is always above `X`. The tables of section 5 themselves are not used for these heights. The program divides the rows into 3 strips.
 
 ### Joining two parts
 
@@ -391,21 +390,21 @@ Let `L*` be the liberties of F and G together, plus the open points of each that
 
 If G has no points the edge of the board takes its place, as in lemma 5.
 
-If F is the real left part of H after `t` board columns, and G is good for the `d` board columns at the right, then this lemma and point 3 give `X + 1 + w(G) + k' <= B(n) + r' + 1`, where `w(G)` is the relative waste of G. So
+If F is the real left part of H after `t` board columns, and G is good for the `d` board columns at the right, then this lemma gives `p(t) + p(G) <= 2B(n) + 2` in the same way as in the proof of lemma 12, where `p(G)` is the sum of G. With point 3 that is
 
-    w(G) + k' - r' <= B(n) - X
+    p(G) <= 2B(n) + 1 - X
 
 and `B(n) <= B`.
 
 ### The search
 
-Every list below repeats from some width on, and is only made until then. "Within the limit" uses the tables of section 5 (with the waste) and those of the sum.
+Every list below repeats from some width on, and is only made until then. Looking ahead to what is within the limit uses the tables of the sum.
 
 **Left parts.** `M(0)` is the empty board. `M(c+1)` is made from `M(c)` by adding a board column. Columns are dropped if they can't be within the limit after this board column, or can't after the next one, and if they are covered.
 
-**Right parts.** `R(d)` is made from `M(d-2)` by adding 2 board columns. Columns are dropped if they can't be within the limit after the first one of these, if they can't have `w + k - r <= B-X` after the second one, or if they are covered. For `R(1)` there is only the second one, starting from the empty board. `R(0)` is the edge of the board.
+**Right parts.** `R(d)` is made from `M(d-2)` by adding 2 board columns. Columns are dropped if they can't be within the limit after the first one of these, if their sum can't be at most `2B+1-X` after the second one, or if they are covered. For `R(1)` there is only the second one, starting from the empty board. `R(0)` is the edge of the board.
 
-**Joining.** For each `t > n/2`: start with `M(t-2)` and add 2 board columns. Columns are dropped if they can't be within the limit after the first one, if they are covered, or if they can't be put against any column of the lists `R(d)` that belong to `t` (see below). Then put each column that is left against each column of `R(d)`. The number of stretches must be at least `k+k'-1`, and the total relative waste with the cost at most `B(t+d)`.
+**Joining.** For each `t > n/2`: start with `M(t-2)` and add 2 board columns. In the first one columns are dropped if they can't be within the limit after it, in the second one if they can't be put against any column of the lists `R(d)` that belong to `t` (see below), and in both if they are covered. Then put each column that is left against each column of `R(d)`. The number of stretches must be at least `k+k'-1`, and the total relative waste with the cost at most `B(t+d)`.
 
 **Theorem.** If there is no such combination, no group on a board of height `h` and any width `n >= h` beats the formula.
 
@@ -413,17 +412,17 @@ Every list below repeats from some width on, and is only made until then. "Withi
 
 - `M(t-2)` has a column that is good for H, because H is within the limit after `1` to `t-1` board columns. (`t >= 4` because `n >= 7`.)
 - `R(d)` has a column G that is good for the turned H, because that is within the limit after 1 to `d` board columns. The last condition for `R(d)` was shown above.
-- After the 2 board columns that are added for joining there is a column F that is good for H: after the first one of these H is within the limit, and by lemma 17 F and G together fit within the budget. The same is true for the columns before F, so looking ahead to the right parts does not drop them.
+- After the 2 board columns that are added for joining there is a column F that is good for H: after the first one of these H is within the limit, and by lemma 17 F and G together fit within the budget. The same is true for the columns before F in the last board column, so looking ahead to the right parts does not drop them.
 
 By lemma 17 F and G are a combination with enough stretches and with at most the waste of H, so within the budget. ∎
 
 **Every width.** The next list only depends on the previous one, so if `M(c)` is equal to an earlier list everything repeats from there. The program checks that the period is a multiple of 3, so that the budget repeats too. `R(d)` is made from `M(d-2)`, so it repeats in the same way. The program goes through all pairs of `t` and `d` with `d < t` and `t+d >= h`, until far enough that only pairs of lists follow that it already had.
 
-**One start for many right parts.** Many `t` start from the same list `M(t-2)`. The 2 board columns are added once for each different list. All right lists that belong to it are put together, and `B - B(n)` is added to the waste of their columns. Then the budget is `B` for all of them. Of each right list only the columns with `w + k - r <= B(n) - X` are used. This leaves out most of them if `n` is a multiple of 3. The program checks that a pair of lists always has the same budget.
+**One start for many right parts.** Many `t` start from the same list `M(t-2)`. The 2 board columns are added once for each different list. All right lists that belong to it are put together, and `B - B(n)` is added to the waste of their columns. Then the budget is `B` for all of them. Of each right list only the columns with a sum of at most `2B(n) + 1 - X` are used. This leaves out most of them if `n` is a multiple of 3. The program checks that a pair of lists always has the same budget.
 
 ### Looking ahead to the right parts
 
-After adding the board columns for joining, a column must fit against some right part G. The right parts are divided into **groups**: those with the same waste and the same number of stones in each strip of rows. For a group its lowest number of chains is used.
+After adding the board columns for joining, a column must fit against some right part G. The program looks at this while it adds the last board column. The right parts are divided into **groups**: those with the same waste, and with the same number of stones, divided by 2 and rounded down, in the strips of rows except the last one. For a group its lowest number of chains is used.
 
 In lemma 5 the cost has a term for each row, except for the contacts: 2 for each one above the first `k+k'-1`. For looking ahead only this is used: there must be at least `k+k'-1` contacts, and the other terms count. Define for a strip of rows and a group
 
@@ -449,15 +448,15 @@ This drops nothing that is needed: the cost of lemma 5 is the cost of all rows, 
 This changes nothing in what is proven:
 
 - A long list is divided into parts by the stones of its columns in the bottom rows. A board column is added to one part at a time. Columns from different parts stay different until these rows are reached, so nearly no work is done twice. The results are merged, and equal and covered columns are dropped once more.
-- `--less_memory` uses a higher limit for the left parts. That gives longer lists of left parts, but far less right parts, and so smaller tables. It also uses 4 strips instead of 3, and smaller parts of lists.
+- `--less_memory` uses a higher limit for the left parts. That gives longer lists of left parts, but far less right parts, and so smaller tables. It also uses smaller parts of lists.
 - Lists are stored as the differences between sorted columns, and long ones are in files.
 
 # Testing
 
-`make test` runs some heights normally and some with `--solution`, and does two other things:
+`make test` runs `check_lowest_change` (see lemma 10), some heights normally and some with `--solution`, and does two other things:
 
 - `prove_liberties --equal` uses the waste of the formula as the budget (`h+2` for a multiple of 3, `n + B(n) + 3` for other heights), and looks for exactly that waste. It must find it for every width. For other heights this is done for widths with each of the 3 possible remainders after division by 3. So the limits and looking ahead do not lose the best groups.
 - `test_small_boards` takes all groups on some small boards that have the property of lemma 2. It follows each of them point by point through the rules of the program, and compares with loops, edges and liberties counted directly from the stones. It cuts each group after every board column and checks lemma 5 and 6. It checks that looking ahead never drops the group if the allowed waste is exactly what the group needs, for every part of the board and with 1 to 4 strips. At heights 6 to 21 it checks that looking ahead does not change the columns after half a board (except for finished groups, see lemma 6), compared with only dropping columns with too much waste. And it runs one height with columns of 128 bits, which are normally only used above height 27.
   For going back it uses a higher budget than the program does, but still below `2h` because of lemma 6. That way there are more groups. On small boards going back must find all groups with lemma 2 and at most that waste, compared with trying every board. At heights 6, 9 and 12 groups are also found by starting between a left and a right part, without a board column between them, for each place where both waste little. Each of these must also be found by going back in the normal way.
 
-For heights that are not a multiple of 3 `test_small_boards` also does the search at heights 5, 7 and 8 with a budget that is 3 higher. It takes all groups on some small boards that have the property of lemma 2 and are within that budget, on widths from 3 up. Lemma 10, 11 and 12 and looking ahead with the sum are checked for each of these with numbers that are counted from the stones. And for each of these the lists of left parts and of right parts, and the list after adding the 2 board columns for joining, must have a column that is good for the group.
+For heights that are not a multiple of 3 `test_small_boards` also does the search at heights 5, 7 and 8 with a budget that is 3 higher. It takes all groups on some small boards that have the property of lemma 2 and are within that budget, on widths from 3 up. This includes some groups on the board of height 7 and width 8 for which lemma 12 is not true if the limit is 1 lower. Lemma 10, 11 and 12 and looking ahead with the sum are checked for each of these with numbers that are counted from the stones. And for each of these the lists of left parts and of right parts, and the list after adding the 2 board columns for joining, must have a column that is good for the group.
