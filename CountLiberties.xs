@@ -83,6 +83,7 @@
 #include <memory>
 #include <unordered_map>
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <sched.h>
 #include <unistd.h>
@@ -7565,6 +7566,20 @@ CountLiberties::max_height()
   CODE:
     PERL_UNUSED_VAR(CLASS);
     RETVAL = CountLiberties::max_height();
+  OUTPUT:
+    RETVAL
+
+static const char*
+CountLiberties::malloc_library()
+  PREINIT:
+    // The file that has the malloc that is really used, for example because of
+    // LD_PRELOAD. undef if that is not known
+    Dl_info malloc_info;
+  CODE:
+    PERL_UNUSED_VAR(CLASS);
+    void* malloc_address = dlsym(RTLD_DEFAULT, "malloc");
+    RETVAL = malloc_address && dladdr(malloc_address, &malloc_info) ?
+        malloc_info.dli_fname : nullptr;
   OUTPUT:
     RETVAL
 

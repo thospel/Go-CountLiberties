@@ -353,6 +353,20 @@ sub host_info {
     return \%info;
 }
 
+# Name of the malloc that is really used, whatever the options and LD_PRELOAD
+# are. The same as the option for it if there is one
+sub malloc_name {
+    my $library = Go::CountLiberties->malloc_library;
+    return "unknown malloc" if !defined $library;
+    $library =~ s{.*/}{};
+    # For example libjemalloc.so.2
+    my ($name) = $library =~ /^lib(.+?)\.so/ or return "malloc from $library";
+    return
+        $name eq "c"       ? "libcmalloc" :
+        # That is how its library is called
+        $name eq "llalloc" ? "llmalloc" : $name;
+}
+
 # Warn if a run probably needs more memory than there is
 sub warn_if_too_little_memory {
     my ($expected_memory) = @_;
@@ -651,13 +665,14 @@ if ($show_sizes) {
 printf("%s revision %s, parent %s\n",
        Go::CountLiberties->revision_system,
        Go::CountLiberties->current_revision, Go::CountLiberties->parent_revision) if !$quiet;
+my $malloc_name = malloc_name();
 for my $height (@ARGV >= 2 ? $ARGV[0] .. $ARGV[1] :
                 @ARGV == 1 ? $ARGV[0] :
                 1..$counter_class->max_height) {
-    printf("Height = %2d, %dx%d will be in [%d, %d], %d thread%s\n",
+    printf("Height = %2d, %dx%d will be in [%d, %d], %d thread%s, %s\n",
            $height, $height, $height,
            lower_bound($height, $height), int(2*($height*$height+1)/3),
-           $nr_threads, $nr_threads ==1 ? "" : "s");
+           $nr_threads, $nr_threads ==1 ? "" : "s", $malloc_name);
 
     if ($fh_html) {
         printf($fh_html "    <h2>Height $height</h2>
