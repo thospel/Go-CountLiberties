@@ -321,8 +321,9 @@ struct RelativeProverTest {
         Column column;
         // Each chain has the rows of its stones in the front
         std::vector<Rows> chains;
-        int sum() const { return column.waste + column.nr_chains; }
         int nr_runs() const { return count_runs(column.stones); }
+        // The number the limits are for
+        int sum() const { return 2 * (column.waste + column.nr_chains) - nr_runs(); }
     };
     // nr_complete board columns, and nr_rows of the next one
     static RealPart count_part(Stones const& stones, int height, int nr_complete, int nr_rows) {
@@ -458,7 +459,7 @@ struct RelativeProverTest {
             for (int left_width = first_joined; left_width <= width; ++left_width) {
                 std::map<int, int> right{{ prover.right_index(width - left_width), prover.budget(width) }};
                 auto const right_parts = prover.gather_right_parts(right);
-                ContactLookAhead look_ahead(prover.format_, Tested::NR_AHEAD, prover.nr_strips_, prover.budget_,
+                ContactLookAhead look_ahead(prover.format_, 1, Tested::NR_STRIPS, prover.budget_,
                                             prover.group_right_parts(right_parts));
                 if (!look_ahead.has_groups()) continue;
                 Tested::JoiningFilter first_filter(prover, look_ahead, 1), last_filter(prover, look_ahead, 0);
@@ -487,7 +488,7 @@ struct RelativeProverTest {
 
                 for (int a = 1; a < width; ++a)
                     for (int b = a + 1; b < width; ++b)
-                        expect(left[b].nr_runs() + left[a].sum() - left[b].sum() <= prover.most_drop_ + 1, "lemma 10");
+                        expect(left[b].sum() >= left[a].sum() - 3, "lemma 10");
                 for (int x = 1; x < width; ++x) {
                     int const cost = waste - left[x].column.waste - right[width-x].column.waste;
                     expect(left[x].column.nr_chains + right[width-x].column.nr_chains - cost <=
@@ -498,22 +499,19 @@ struct RelativeProverTest {
                     bool const is_last_row = row + 1 == height;
                     // After the last row this board column is counted as complete
                     RealPart const newest = is_last_row ? left[x+1] : count_part(stones, height, x, row + 1);
-                    int const sum = newest.sum() + is_last_row;
                     for (int nr_more = 0; nr_more < Tested::NR_AHEAD && x + nr_more + 1 < width; ++nr_more) {
                         RealPart const& later = left[x + nr_more + 1];
-                        Column const& column = newest.column;
-                        auto lowest = [&](LowestSum const& ahead) {
-                            return sum - (nr_more + 1) + ahead.until_end(column.stones, column.open, column.is_joined, row, nr_more);
-                        };
-                        expect(lowest(prover.ahead_) <= later.sum(), "looking ahead with the sum");
-                        expect(lowest(prover.ahead_minus_runs_) <= later.sum() - later.nr_runs(), "looking ahead with the sum minus series");
+                        Column column = newest.column;
+                        column.waste += is_last_row;
+                        expect(prover.lowest_sum(column, row, nr_more) <= later.sum(), "looking ahead with the sum");
+                        expect(prover.lowest_sum_with_1_chain(column, row, nr_more) <= later.sum(), "looking ahead with 1 chain");
                     }
                 }
 
                 // The first number of board columns above the limit
                 auto first_above = [&](std::vector<RealPart> const& parts) {
                     int x = 1;
-                    while (x < width && parts[x].sum() - std::max(0, parts[x].nr_runs() - prover.many_runs_) <= prover.limit_) ++x;
+                    while (x < width && parts[x].sum() <= prover.limit_) ++x;
                     return x;
                 };
                 int left_width = first_above(left), right_width = first_above(right);

@@ -1,5 +1,6 @@
-// The lowest sum of waste and new chains that is still possible until the end of
-// a later board column. See "Looking ahead with the sum" in README.md
+// The lowest sum of 2 times the waste plus 2 times the new chains, minus the series
+// of stones in the front, that is still possible at the end of a later board column.
+// See "Looking ahead with the sum" in README.md
 
 #ifndef LOWEST_SUM_HPP
 #define LOWEST_SUM_HPP
@@ -17,15 +18,15 @@ class LowestSum {
     // Not a sum that is possible
     static int const IMPOSSIBLE = 100;
 
-    // Up to nr_board_columns board columns are looked ahead. subtracts_runs: at
-    // the end the number of series of stones is subtracted
-    LowestSum(int height, int nr_board_columns, int nr_strips, bool subtracts_runs);
+    // Up to nr_board_columns board columns are looked ahead. Without counts_chains
+    // the sum is only 2 times the waste minus the series
+    LowestSum(int height, int nr_board_columns, int nr_strips, bool counts_chains);
     LowestSum(LowestSum const&) = delete;
     LowestSum& operator=(LowestSum const&) = delete;
 
-    // The lowest waste plus change of the number of chains of all points that
-    // still have to be added, when the newest point is in this row, until
-    // nr_more board columns after this one are complete
+    // The lowest sum for all points that still have to be added, when the newest
+    // point is in this row, until nr_more board columns after this one are
+    // complete. The series are those of the front at the end
     int until_end(Rows stones, Rows open, bool is_joined, int row, int nr_more) const {
         int sum = 0;
         size_t const nr_strips = strips_.size();
@@ -91,15 +92,17 @@ class LowestSum {
     Sums before_point(Strip const& strip, Sums const& sums, Sums const& sums_if_joined, int row, bool is_joined) const;
 
     int const height_, nr_board_columns_;
+    bool const counts_chains_;
     Patterns const patterns_;
     std::vector<Strip> strips_;
     // Index is board columns after this one, then the row, then the strip
     std::vector<StripAfterRow> strips_after_rows_;
 };
 
-inline LowestSum::LowestSum(int height, int nr_board_columns, int nr_strips, bool subtracts_runs) :
+inline LowestSum::LowestSum(int height, int nr_board_columns, int nr_strips, bool counts_chains) :
     height_{height},
     nr_board_columns_{nr_board_columns},
+    counts_chains_{counts_chains},
     patterns_{(height + nr_strips - 1) / nr_strips + (nr_strips > 1)}
 {
     for (int i = 0, first_own_row = 0; i < nr_strips; ++i) {
@@ -109,12 +112,11 @@ inline LowestSum::LowestSum(int height, int nr_board_columns, int nr_strips, boo
         first_own_row += nr_own_rows;
 
         Sums at_end(patterns_.count(strip.nr_rows), 0);
-        if (subtracts_runs)
-            for (size_t number = 0; number < at_end.size(); ++number) {
-                Rows const stones = patterns_[number].stones;
-                // A series that starts in the extra row is counted in the strip above
-                at_end[number] = -count_rows(stones & ~(stones << 1) & ~static_cast<Rows>(overlaps));
-            }
+        for (size_t number = 0; number < at_end.size(); ++number) {
+            Rows const stones = patterns_[number].stones;
+            // A series that starts in the extra row is counted in the strip above
+            at_end[number] = -count_rows(stones & ~(stones << 1) & ~static_cast<Rows>(overlaps));
+        }
         strip.complete.push_back(at_end);
         for (int nr_more = 0; nr_more < nr_board_columns; ++nr_more) {
             std::vector<Sums> after_rows(strip.nr_rows + 1), after_joined(strip.nr_rows + 1);
@@ -190,7 +192,7 @@ inline auto LowestSum::before_point(Strip const& strip, Sums const& sums, Sums c
                 }
                 bool const joins_next = new_point == STONE && left == STONE && has_stone_below_left && row + 1 < strip.nr_rows;
                 int const after = (joins_next ? sums_if_joined : sums)[patterns_.number(stones, open) * nr_next + next_number];
-                if (after != IMPOSSIBLE) best = std::min(best, after + (is_counted ? waste + new_chains : 0));
+                if (after != IMPOSSIBLE) best = std::min(best, after + (is_counted ? 2 * (waste + counts_chains_ * new_chains) : 0));
             });
             if (best < IMPOSSIBLE) lowest = std::min(lowest, best);
             before[done_number * nr_not_done + number] = best;
