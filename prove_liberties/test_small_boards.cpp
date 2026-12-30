@@ -442,8 +442,8 @@ struct RelativeProverTest {
         return columns;
     }
 
-    static void run(int height, int first_width, int last_width) {
-        Tested prover(height, true, true, "");
+    static void run(int height, int first_width, int last_width, bool uses_less_memory) {
+        Tested prover(height, true, uses_less_memory, true, "");
         prover.make_left_parts();
         prover.make_right_parts();
         std::vector<std::vector<Column>> left_lists, right_lists;
@@ -458,7 +458,7 @@ struct RelativeProverTest {
             for (int left_width = first_joined; left_width <= width; ++left_width) {
                 std::map<int, int> right{{ prover.right_index(width - left_width), prover.budget(width) }};
                 auto const right_parts = prover.gather_right_parts(right);
-                ContactLookAhead look_ahead(prover.format_, Tested::NR_AHEAD, Tested::NR_STRIPS, prover.budget_,
+                ContactLookAhead look_ahead(prover.format_, Tested::NR_AHEAD, prover.nr_strips_, prover.budget_,
                                             prover.group_right_parts(right_parts));
                 if (!look_ahead.has_groups()) continue;
                 Tested::JoiningFilter first_filter(prover, look_ahead, 1), last_filter(prover, look_ahead, 0);
@@ -554,12 +554,14 @@ int main() {
     test_board_size(4, 6);
     test_board_size(6, 4);
     for (int height: { 6, 9, 12, 15, 18, 21 }) HalfBoardTest::run(height);
-    RelativeProverTest::run(5, 3, 10);
-    RelativeProverTest::run(7, 3, 6);
-    RelativeProverTest::run(8, 3, 5);
+    RelativeProverTest::run(5, 3, 10, false);
+    RelativeProverTest::run(7, 3, 6, false);
+    RelativeProverTest::run(8, 3, 5, false);
+    RelativeProverTest::run(5, 3, 9, true);
+    RelativeProverTest::run(8, 3, 4, true);
     // Normally only used for higher boards
     check(Prover<unsigned __int128>(18, false, true).run(), "not proven with 128 bits", 18, 0, 0);
-    check(RelativeProver<unsigned __int128>(14, false, true, "").run(), "not proven with 128 bits", 14, 0, 0);
+    check(RelativeProver<unsigned __int128>(14, false, false, true, "").run(), "not proven with 128 bits", 14, 0, 0);
     printf(nr_errors ? "%ld ERRORS\n" : "No errors\n", nr_errors);
     return nr_errors != 0;
 }

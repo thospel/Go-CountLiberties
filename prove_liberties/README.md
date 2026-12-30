@@ -30,8 +30,11 @@ Other heights, from 7 up:
 | 20 | 11 s | 0.1 GB |
 | 22 | 45 s | 0.2 GB |
 | 23 | 110 s | 0.4 GB |
+| 25 | about 10 minutes | 0.8 GB |
 
-For these heights long lists of columns are stored in files in the current directory. `--list_directory` chooses another directory, and with `--list_directory ""` they stay in memory. The files are never visible and disappear when the program stops, also after a crash.
+For these heights long lists of columns are stored in files in the current directory. `--list_directory` chooses another directory, and with `--list_directory ""` they stay in memory. The files are never visible and disappear when the program stops, also after a crash. `--less_memory` uses less memory, but it takes more time: height 22 in 63 s with 0.1 GB, and height 23 in 220 s with 0.15 GB.
+
+By default the program uses all processors. `--threads` leaves some for other programs. On a computer that does nothing else `OMP_WAIT_POLICY=active ./prove_liberties ...` can be a few percent faster, but it is more than 10 times slower if other programs also use the processors.
 
 For heights that are a multiple of 3 `--solution` also shows a group with as many liberties as the formula, on the square board. `--width` chooses another width, with the same lower limit as the proof:
 
@@ -286,7 +289,7 @@ The program calculates a constant C as follows. Everything is allowed as the fro
 
 ### Limits
 
-Let `X = (B+C)/2` rounded down, plus 1, so that `2X >= B+C+1`, and let `m = 2X-B`. The first `c` board columns of H, with `r` series, `k` chains and relative waste `a`, are **within the limit** if
+Let `X = (B+C)/2` rounded down, plus 1, so that `2X >= B+C+1`, and let `m = 2X-B`. (Everything below is also true for a higher X. With `--less_memory` it is 1 higher.) The first `c` board columns of H, with `r` series, `k` chains and relative waste `a`, are **within the limit** if
 
     a + k - max(0, r - m) <= X
 
@@ -372,7 +375,7 @@ It doesn't matter when covered columns are dropped. The program does it after ev
 
 The tables of section 5 look at the waste and use only that the number of chains must fit in the end. For a limit on waste plus chains there is a simpler table. For every added point the waste plus the change of the number of chains depends only on the points themselves, if a stone between two others counts -1, or +2 if it completes a solid square, as for `v` above. So for each front of a strip of rows one number is enough: the lowest sum until the target. There is a second table for that sum minus the number of series of stones in the front at the target. The strips overlap as in section 5, and what is not known is guessed in the same way, so the sum over the strips is never more than for a real group. The column can be dropped if the first one is above `X` and the second one is above `X-m`, each with the waste and the chains that the column already has.
 
-For heights that are not a multiple of 3 the program divides the rows into 3 strips.
+For heights that are not a multiple of 3 the program divides the rows into 3 strips. With `--less_memory` there are 4 strips for all other tables.
 
 ### Joining two parts
 
@@ -386,9 +389,11 @@ Let `L*` be the liberties of F and G together, plus the open points of each that
 
 If G has no points the edge of the board takes its place, as in lemma 5.
 
-If F is the real left part of H after `t` board columns, and G is good for the `d` board columns at the right, then this lemma and point 3 give `X + 1 + w(G) + k' <= B + r' + 1`, where `w(G)` is the relative waste of G. So
+If F is the real left part of H after `t` board columns, and G is good for the `d` board columns at the right, then this lemma and point 3 give `X + 1 + w(G) + k' <= B(n) + r' + 1`, where `w(G)` is the relative waste of G. So
 
-    w(G) + k' - r' <= B - X
+    w(G) + k' - r' <= B(n) - X
+
+and `B(n) <= B`.
 
 ### The search
 
@@ -412,7 +417,7 @@ By lemma 17 F and G are a combination with enough stretches and with at most the
 
 **Every width.** The next list only depends on the previous one, so if `M(c)` is equal to an earlier list everything repeats from there. The program checks that the period is a multiple of 3, so that the budget repeats too. `R(d)` is made from `M(d-2)`, so it repeats in the same way. The program goes through all pairs of `t` and `d` with `d < t` and `t+d >= h`, until far enough that only pairs of lists follow that it already had.
 
-**One start for many right parts.** Many `t` start from the same list `M(t-2)`. The 2 board columns are added once for each different list. All right lists that belong to it are put together, and `B - B(n)` is added to the waste of their columns. Then the budget is `B` for all of them. The program checks that a pair of lists always has the same budget.
+**One start for many right parts.** Many `t` start from the same list `M(t-2)`. The 2 board columns are added once for each different list. All right lists that belong to it are put together, and `B - B(n)` is added to the waste of their columns. Then the budget is `B` for all of them. Of each right list only the columns with `w + k - r <= B(n) - X` are used. This leaves out most of them if `n` is a multiple of 3. The program checks that a pair of lists always has the same budget.
 
 ### Looking ahead to the right parts
 
@@ -442,6 +447,7 @@ This drops nothing that is needed: the cost of lemma 5 is the cost of all rows, 
 This changes nothing in what is proven:
 
 - A long list is divided into parts by the stones of its columns in the bottom rows. A board column is added to one part at a time. Columns from different parts stay different until these rows are reached, so nearly no work is done twice. The results are merged, and equal and covered columns are dropped once more.
+- `--less_memory` uses a higher limit for the left parts. That gives longer lists of left parts, but far less right parts, and so smaller tables. It also uses 4 strips instead of 3, and smaller parts of lists.
 - Lists are stored as the differences between sorted columns, and long ones are in files.
 
 # Testing
