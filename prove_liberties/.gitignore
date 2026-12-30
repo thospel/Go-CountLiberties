@@ -1,3 +1,4 @@
 prove_liberties
 test_small_boards
+check_lowest_change
 !Makefile

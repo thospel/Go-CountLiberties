@@ -321,8 +321,9 @@ struct RelativeProverTest {
         Column column;
         // Each chain has the rows of its stones in the front
         std::vector<Rows> chains;
-        int sum() const { return column.waste + column.nr_chains; }
         int nr_runs() const { return count_runs(column.stones); }
+        // The number the limits are for
+        int sum() const { return 2 * (column.waste + column.nr_chains) - nr_runs(); }
     };
     // nr_complete board columns, and nr_rows of the next one
     static RealPart count_part(Stones const& stones, int height, int nr_complete, int nr_rows) {
@@ -442,7 +443,24 @@ struct RelativeProverTest {
         return columns;
     }
 
-    static void run(int height, int first_width, int last_width, bool uses_less_memory) {
+    // For every width the edge of the board must be one of the right parts, also with
+    // the budget for groups that beat the formula
+    static void check_right_edge(int height) {
+        for (bool finds_equal: { false, true }) {
+            Tested prover(height, finds_equal, false, true, "");
+            prover.right_parts_.push_back(prover.empty_list());
+            for (int width = height; width < height + 3; ++width) {
+                std::vector<Column> const right_parts = unpack(prover, prover.gather_right_parts({{ 0, prover.budget(width) }}));
+                check(right_parts.size() == 1 && !right_parts[0].stones && !right_parts[0].nr_chains &&
+                      right_parts[0].waste + prover.budget(width) == prover.budget_,
+                      "the right edge is missing", height, width, 0);
+            }
+        }
+    }
+
+    // Without some_groups it finds all groups
+    static void run(int height, int first_width, int last_width, bool uses_less_memory,
+                    std::vector<Stones> const& some_groups = std::vector<Stones>()) {
         Tested prover(height, true, uses_less_memory, true, "");
         prover.make_left_parts();
         prover.make_right_parts();
@@ -458,7 +476,7 @@ struct RelativeProverTest {
             for (int left_width = first_joined; left_width <= width; ++left_width) {
                 std::map<int, int> right{{ prover.right_index(width - left_width), prover.budget(width) }};
                 auto const right_parts = prover.gather_right_parts(right);
-                ContactLookAhead look_ahead(prover.format_, Tested::NR_AHEAD, prover.nr_strips_, prover.budget_,
+                ContactLookAhead look_ahead(prover.format_, 1, Tested::NR_STRIPS, prover.budget_,
                                             prover.group_right_parts(right_parts));
                 if (!look_ahead.has_groups()) continue;
                 Tested::JoiningFilter first_filter(prover, look_ahead, 1), last_filter(prover, look_ahead, 0);
@@ -467,8 +485,8 @@ struct RelativeProverTest {
                 joined[left_width] = unpack(prover, prover.add_board_column(between, false, last_filter).read_all());
             }
 
-            std::vector<Stones> groups;
-            find_groups(Stones(), height, width, prover.budget(width), groups);
+            std::vector<Stones> groups = some_groups;
+            if (groups.empty()) find_groups(Stones(), height, width, prover.budget(width), groups);
             #pragma omp parallel for schedule(dynamic, 8) reduction(+:nr_groups, nr_with_right_part)
             for (size_t i = 0; i < groups.size(); ++i) {
                 Stones const& stones = groups[i];
@@ -487,7 +505,7 @@ struct RelativeProverTest {
 
                 for (int a = 1; a < width; ++a)
                     for (int b = a + 1; b < width; ++b)
-                        expect(left[b].nr_runs() + left[a].sum() - left[b].sum() <= prover.most_drop_ + 1, "lemma 10");
+                        expect(left[b].sum() >= left[a].sum() - 3, "lemma 10");
                 for (int x = 1; x < width; ++x) {
                     int const cost = waste - left[x].column.waste - right[width-x].column.waste;
                     expect(left[x].column.nr_chains + right[width-x].column.nr_chains - cost <=
@@ -498,22 +516,19 @@ struct RelativeProverTest {
                     bool const is_last_row = row + 1 == height;
                     // After the last row this board column is counted as complete
                     RealPart const newest = is_last_row ? left[x+1] : count_part(stones, height, x, row + 1);
-                    int const sum = newest.sum() + is_last_row;
                     for (int nr_more = 0; nr_more < Tested::NR_AHEAD && x + nr_more + 1 < width; ++nr_more) {
                         RealPart const& later = left[x + nr_more + 1];
-                        Column const& column = newest.column;
-                        auto lowest = [&](LowestSum const& ahead) {
-                            return sum - (nr_more + 1) + ahead.until_end(column.stones, column.open, column.is_joined, row, nr_more);
-                        };
-                        expect(lowest(prover.ahead_) <= later.sum(), "looking ahead with the sum");
-                        expect(lowest(prover.ahead_minus_runs_) <= later.sum() - later.nr_runs(), "looking ahead with the sum minus series");
+                        Column column = newest.column;
+                        column.waste += is_last_row;
+                        expect(prover.lowest_sum(column, row, nr_more) <= later.sum(), "looking ahead with the sum");
+                        expect(prover.lowest_sum_with_1_chain(column, row, nr_more) <= later.sum(), "looking ahead with 1 chain");
                     }
                 }
 
                 // The first number of board columns above the limit
                 auto first_above = [&](std::vector<RealPart> const& parts) {
                     int x = 1;
-                    while (x < width && parts[x].sum() - std::max(0, parts[x].nr_runs() - prover.many_runs_) <= prover.limit_) ++x;
+                    while (x < width && parts[x].sum() <= prover.limit_) ++x;
                     return x;
                 };
                 int left_width = first_above(left), right_width = first_above(right);
@@ -554,9 +569,25 @@ int main() {
     test_board_size(4, 6);
     test_board_size(6, 4);
     for (int height: { 6, 9, 12, 15, 18, 21 }) HalfBoardTest::run(height);
+    for (int height: { 7, 8, 10, 11, 22, 23, 25 }) RelativeProverTest::check_right_edge(height);
     RelativeProverTest::run(5, 3, 10, false);
     RelativeProverTest::run(7, 3, 6, false);
     RelativeProverTest::run(8, 3, 5, false);
+    // Groups on the board of height 7 and width 8 with 33 liberties, as many as the
+    // formula. Lemma 12 is not true for these if the limit is 1 lower
+    for (bool uses_less_memory: { false, true })
+        RelativeProverTest::run(7, 8, 8, uses_less_memory, {
+            // ........
+            // OOOOOOOO
+            // ......O.
+            // .OO..OO.
+            // .O....O.
+            // .OOOOOO.
+            // ........
+            { 0x02, 0x3a, 0x2a, 0x22, 0x22, 0x2a, 0x3e, 0x02 },
+            // The same with the stone in the last column 4 rows lower, or in both rows
+            { 0x02, 0x3a, 0x2a, 0x22, 0x22, 0x2a, 0x3e, 0x20 },
+            { 0x02, 0x3a, 0x2a, 0x22, 0x22, 0x2a, 0x3e, 0x22 }});
     RelativeProverTest::run(5, 3, 9, true);
     RelativeProverTest::run(8, 3, 4, true);
     // Normally only used for higher boards

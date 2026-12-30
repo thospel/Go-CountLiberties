@@ -201,10 +201,9 @@ ContactLookAhead::ContactLookAhead(ColumnFormat<Packed> const& format, int nr_bo
     for (size_t number = 0; number < patterns_.count(nr_rows); ++number)
         nr_with_first_.push_back(nr_with_first_.back() + (patterns_[number].stones & 1));
 
-    // Each board column may waste 1 more
-    groups.erase(std::remove_if(groups.begin(), groups.end(), [&](RightGroup<Packed> const& group) {
-        return budget + nr_board_columns - group.waste < 0;
-    }), groups.end());
+    // Each board column may waste 1 more. Right parts are never left out here
+    for (auto const& group: groups)
+        if (budget + nr_board_columns - group.waste < 0) throw std::logic_error("A right part wastes too much");
     nr_groups_ = groups.size();
     if (!nr_groups_) return;
     nr_lanes_ = (1 + nr_groups_ + LANES_AT_ONCE - 1) / LANES_AT_ONCE * LANES_AT_ONCE;
