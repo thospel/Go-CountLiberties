@@ -32,7 +32,7 @@ Other heights, from 7 up:
 | 23 | 68 s | 0.23 GB |
 | 25 | 6 minutes | 0.6 GB |
 
-For these heights long lists of columns are stored in files in the current directory. `--list_directory` chooses another directory, and with `--list_directory ""` they stay in memory. The files are never visible and disappear when the program stops, also after a crash. `--less_memory` uses less memory, but it takes more time: height 22 in 40 s with 0.09 GB, and height 23 in 110 s with 0.15 GB.
+For these heights long lists of columns are stored in files in the current directory. `--list_directory` chooses another directory, and with `--list_directory ""` they stay in memory. The files are never visible and disappear when the program stops, also after a crash. `--less_memory` uses less memory, but it takes more time: height 22 in 40 s with 0.08 GB, height 23 in 110 s with 0.12 GB and height 25 in 10 minutes with 0.3 GB.
 
 By default the program uses all processors. `--threads` leaves some for other programs. On a computer that does nothing else `OMP_WAIT_POLICY=active ./prove_liberties ...` can be a few percent faster, but it is more than 10 times slower if other programs also use the processors.
 
@@ -294,7 +294,7 @@ For multiples of 3 this is not possible, there the sum goes down by 2 for every 
 
 ### Limits
 
-Let `X = B+2`. (Everything below is also true for a higher X. With `--less_memory` it is 4 higher.) The first `c` board columns of H are **within the limit** if
+Let `X = B+2`. The first `c` board columns of H are **within the limit** if
 
     p(c) <= X
 
@@ -448,7 +448,7 @@ This drops nothing that is needed: the cost of lemma 5 is the cost of all rows, 
 This changes nothing in what is proven:
 
 - A long list is divided into parts by the stones of its columns in the bottom rows. A board column is added to one part at a time. Columns from different parts stay different until these rows are reached, so nearly no work is done twice. The results are merged, and equal and covered columns are dropped once more.
-- `--less_memory` uses a higher limit for the left parts. That gives longer lists of left parts, but far less right parts, and so smaller tables. It also uses smaller parts of lists.
+- With `--less_memory` the groups of right parts are used in portions of 95. For each portion the last board column is added again to the complete list, looking ahead only to the groups in that portion, and the result is only matched with these. Every right part is in one portion, so every combination is still tried. The tables for looking ahead then stay small. The groups are also finer (the number of stones in a strip is not divided by 2), and lists are divided into smaller parts.
 - Lists are stored as the differences between sorted columns, and long ones are in files.
 
 # Testing

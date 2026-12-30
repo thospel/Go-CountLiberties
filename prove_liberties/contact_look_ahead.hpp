@@ -38,6 +38,9 @@ struct RightGroup {
 // the end, minus what the group needs from this strip
 class ContactLookAhead {
   public:
+    // The number of lanes is a multiple of this
+    static int const LANES_AT_ONCE = 32;
+
     // The groups are put at the end of nr_board_columns board columns. The total
     // relative waste of a complete board is at most budget
     template <class Packed>
@@ -60,8 +63,6 @@ class ContactLookAhead {
     // No right part can be reached. Two of these fit in 8 bits, and it is more
     // than any budget
     static int const NEVER = 100;
-    // The number of lanes is a multiple of this
-    static int const LANES_AT_ONCE = 32;
     // In the middle of a board column only the tables after every third row stay in
     // memory. The others are made again when they are needed
     static int const KEPT_ROWS = 3;
