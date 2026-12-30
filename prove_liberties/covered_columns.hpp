@@ -1,0 +1,196 @@
+// Finds columns that are not needed, because another column can do everything they
+// can. See "Covered columns" in README.md
+
+#ifndef COVERED_COLUMNS_HPP
+#define COVERED_COLUMNS_HPP
+
+#include <algorithm>
+#include <climits>
+#include <cstdint>
+#include <stdexcept>
+#include <vector>
+
+#include <omp.h>
+
+#include "board_rules.hpp"
+#include "packed_columns.hpp"
+
+template <class Packed>
+class CoveredColumns {
+  public:
+    typedef std::vector<Packed> PackedColumns;
+
+    explicit CoveredColumns(ColumnFormat<Packed> const& format) : format_{&format} {}
+
+    // Is every group that can be made with g also possible with f, with at most
+    // the same waste? The newest point of both is in this row
+    bool covers(Column const& f, Column const& g, int row) const;
+
+    // For sorted columns: which of them are covered by another one. After the last
+    // row the upside down versions of the columns are also used. Only columns are
+    // judged with stones that are_judged(stones) accepts
+    template <class AreJudged>
+    std::vector<char> find(PackedColumns const& columns, int row, AreJudged const& are_judged) const;
+    void erase(PackedColumns& columns, int row) const;
+
+  private:
+    // The columns with the same stones, and the best that any of them has
+    struct SameStones {
+        Rows stones;
+        uint32_t begin, end;
+        int most_liberties, least_chains;
+    };
+    // Compares the number of liberties of columns with the same number of points.
+    // This is 3 times that number, plus a constant
+    static int liberties(Column const& column) {
+        return 2 * column.nr_chains - count_rows(column.stones) - 2 * count_rows(column.open) - column.waste;
+    }
+    std::vector<SameStones> find_same_stones(PackedColumns const& columns) const;
+    // Rows where both columns must have the same stones
+    Rows equal_rows(int row) const {
+        int const last_row = format_->height() - 1;
+        Rows rows = 1 | static_cast<Rows>(1) << last_row;
+        // The next point is in the bottom row
+        if (row == last_row - 1) rows |= static_cast<Rows>(1) << row;
+        return rows;
+    }
+
+    ColumnFormat<Packed> const* format_;
+};
+
+template <class Packed>
+inline bool CoveredColumns<Packed>::covers(Column const& f, Column const& g, int row) const {
+    Rows const edge_rows = 1 | static_cast<Rows>(1) << (format_->height() - 1);
+    if (g.stones & ~f.stones || (f.stones ^ g.stones) & equal_rows(row) || (f.open ^ g.open) & edge_rows) return false;
+    if (!f.nr_chains || !g.nr_chains) return false;
+    if (liberties(f) - liberties(g) < 3 * count_rows(g.open & ~f.open)) return false;
+    if (f.nr_chains == 1) return true;
+    if (f.is_joined && !g.is_joined) return false;
+    // How many series of g grow together in f
+    Rows const known_rows = (static_cast<Rows>(2) << row) - 1;
+    int nr_joins = 0;
+    for (Rows rows: { known_rows, ~known_rows }) {
+        nr_joins += count_runs(g.stones & rows);
+        for (Rows to_do = f.stones & rows; to_do;) {
+            Rows const rest = to_do & (to_do + (to_do & -to_do));
+            nr_joins -= (to_do & ~rest & g.stones) != 0;
+            to_do = rest;
+        }
+    }
+    return f.nr_chains <= g.nr_chains - nr_joins;
+}
+
+template <class Packed>
+auto CoveredColumns<Packed>::find_same_stones(PackedColumns const& columns) const -> std::vector<SameStones> {
+    size_t const nr_columns = columns.size();
+    if (nr_columns > UINT32_MAX) throw std::length_error("Too many columns to compare at once");
+    std::vector<std::vector<SameStones>> found(omp_get_max_threads());
+    #pragma omp parallel num_threads(static_cast<int>(found.size()))
+    {
+        size_t const thread = omp_get_thread_num(), nr_threads = omp_get_num_threads();
+        auto first_from = [&](size_t i) {
+            while (i && i < nr_columns && format_->stones(columns[i]) == format_->stones(columns[i-1])) ++i;
+            return i;
+        };
+        size_t const end = first_from(nr_columns * (thread + 1) / nr_threads);
+        for (size_t i = first_from(nr_columns * thread / nr_threads); i < end;) {
+            SameStones same{format_->stones(columns[i]), static_cast<uint32_t>(i), 0, INT_MIN, INT_MAX};
+            for (; i < nr_columns && format_->stones(columns[i]) == same.stones; ++i) {
+                Column const column = format_->unpack(columns[i]);
+                same.most_liberties = std::max(same.most_liberties, liberties(column));
+                same.least_chains   = std::min(same.least_chains,   column.nr_chains);
+            }
+            same.end = i;
+            found[thread].push_back(same);
+        }
+    }
+    std::vector<SameStones> all;
+    for (auto const& by_thread: found) all.insert(all.end(), by_thread.begin(), by_thread.end());
+    return all;
+}
+
+template <class Packed>
+template <class AreJudged>
+std::vector<char> CoveredColumns<Packed>::find(PackedColumns const& columns, int row, AreJudged const& are_judged) const {
+    std::vector<char> is_covered(columns.size(), 0);
+    if (columns.empty()) return is_covered;
+    int const height = format_->height();
+    bool const is_complete = row == height - 1;
+    std::vector<SameStones> const same_stones = find_same_stones(columns);
+
+    // Hash table with the place in same_stones, plus 1
+    int bits = 1;
+    while (static_cast<size_t>(1) << bits < 2 * same_stones.size()) ++bits;
+    std::vector<uint32_t> places(static_cast<size_t>(1) << bits, 0);
+    size_t const mask = places.size() - 1;
+    auto hash = [&](Rows stones) { return static_cast<size_t>(stones * UINT64_C(0x9E3779B97F4A7C15) >> (64 - bits)); };
+    for (size_t i = 0; i < same_stones.size(); ++i) {
+        size_t place = hash(same_stones[i].stones);
+        while (places[place]) place = (place + 1) & mask;
+        places[place] = i + 1;
+    }
+    auto find_stones = [&](Rows stones) -> SameStones const* {
+        for (size_t place = hash(stones); places[place]; place = (place + 1) & mask)
+            if (same_stones[places[place]-1].stones == stones) return &same_stones[places[place]-1];
+        return nullptr;
+    };
+
+    struct Candidates {
+        SameStones const* columns;
+        bool are_upside_down, have_more_stones;
+    };
+    #pragma omp parallel for schedule(dynamic, 64)
+    for (size_t i = 0; i < same_stones.size(); ++i) {
+        SameStones const& same = same_stones[i];
+        if (!are_judged(same.stones)) continue;
+        // With the same stones or 1 more
+        std::vector<Candidates> candidates;
+        auto add_candidates = [&](Rows stones, bool have_more_stones) {
+            if (SameStones const* found = find_stones(stones))
+                candidates.push_back(Candidates{found, false, have_more_stones});
+            if (!is_complete) return;
+            if (SameStones const* found = find_stones(upside_down_rows(stones, height)))
+                candidates.push_back(Candidates{found, true, have_more_stones});
+        };
+        add_candidates(same.stones, false);
+        for (Rows rows = format_->all_rows() & ~same.stones & ~equal_rows(row); rows; rows &= rows - 1)
+            add_candidates(same.stones | (rows & -rows), true);
+
+        for (uint32_t j = same.begin; j < same.end; ++j) {
+            Column const column = format_->unpack(columns[j]);
+            if (!column.nr_chains) continue;
+            int const nr_liberties = liberties(column);
+            auto is_covered_by = [&](Candidates const& candidate) {
+                // Quickly skips most of them. 1 more stone joins at most 2 series,
+                // and never helps if there are more chains
+                if (candidate.columns->most_liberties < nr_liberties ||
+                    candidate.columns->least_chains > column.nr_chains) return false;
+                for (uint32_t k = candidate.columns->begin; k < candidate.columns->end; ++k) {
+                    if (k == j) continue;
+                    Column other = format_->unpack(columns[k]);
+                    if (liberties(other) < nr_liberties || other.nr_chains > column.nr_chains) continue;
+                    if (candidate.are_upside_down) {
+                        other.stones = upside_down_rows(other.stones, height);
+                        other.open   = upside_down_rows(other.open,   height);
+                    }
+                    // Of 2 that cover each other both stay
+                    if (covers(other, column, row) && (candidate.have_more_stones || !covers(column, other, row))) return true;
+                }
+                return false;
+            };
+            is_covered[j] = std::any_of(candidates.begin(), candidates.end(), is_covered_by);
+        }
+    }
+    return is_covered;
+}
+
+template <class Packed>
+void CoveredColumns<Packed>::erase(PackedColumns& columns, int row) const {
+    std::vector<char> const is_covered = find(columns, row, [](Rows) { return true; });
+    size_t nr_kept = 0;
+    for (size_t i = 0; i < columns.size(); ++i)
+        if (!is_covered[i]) columns[nr_kept++] = columns[i];
+    columns.resize(nr_kept);
+}
+
+#endif /* COVERED_COLUMNS_HPP */
