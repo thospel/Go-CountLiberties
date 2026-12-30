@@ -285,6 +285,8 @@ The program calculates a constant C as follows. Everything is allowed as the fro
 
 **Looking ahead.** A front does not have to be kept if everything that follows from it is dropped. So the program looks ahead 5 board columns with the tables of "Looking ahead with the sum" below. It drops a front if after some number of board columns `v - r` is certainly more than -2, unless a front with `r - 1 - v` higher than expected may be possible before that. For the expected number it takes `h/3` rounded down plus 1. If C is more than that this can't be missed, and then the calculation is done again with the number that was found. If nothing higher is found it uses the expected number. Lemma 10 is also true for a number that is higher than C.
 
+**The first board column.** Most first board columns are dropped by looking ahead. To avoid making all of these the program first makes the top halves and the bottom halves of the first board column, with the same division into 2 strips as in the tables. A bottom half depends on the last point of the top half and the point at the left of that one, so there is a list of bottom halves for each of these. The sums for looking ahead are a number for the top half plus one for the bottom half. Bottom halves for which all these numbers are equal are put in one group. So for each top half only a few groups have to be tried, and only fronts that are not dropped are made.
+
 **Upside down.** A strip upside down is also a strip. So of a front and its upside down version one is stored.
 
 ### Limits
