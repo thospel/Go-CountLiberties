@@ -49,6 +49,9 @@ class RelativeProver {
     static int const NR_STRIPS = 3;
     // Covered columns are dropped after every third row, and always after the last
     static int const ROWS_BETWEEN_DROPS = 3;
+    // To use less memory the program looks ahead to only this many groups of right
+    // parts at once. This and the lane for the lowest of all fill the lanes
+    static int const NR_GROUPS_IN_PORTION = 3 * ContactLookAhead::LANES_AT_ONCE - 1;
 
     // Sorted lists after each other
     struct SortedLists {
@@ -58,6 +61,7 @@ class RelativeProver {
     };
 
     // Which new columns stay, for each of the lists that are made
+    class WithinLimitFilter;
     class LeftFilter;
     class RightFilter;
     class JoiningFilter;
@@ -113,6 +117,7 @@ class RelativeProver {
     // All right parts that can be put against a left part from one list, with their
     // waste relative to budget_
     PackedColumns gather_right_parts(std::map<int, int> const& budgets_by_right_index) const;
+    // Groups that can use the same left columns are close to each other
     std::vector<RightGroup<Packed>> group_right_parts(PackedColumns const& right_parts) const;
     // The lowest total waste. INFINITE if that is more than budget_
     int join(List const& left, PackedColumns&& right_parts, std::string const& name);
@@ -124,7 +129,7 @@ class RelativeProver {
     void print_progress(std::string const& what, size_t nr_columns) const;
 
     int const height_;
-    bool const finds_equal_, is_quiet_;
+    bool const finds_equal_, uses_less_memory_, is_quiet_;
     // Of a longer list this many columns are used at once
     size_t const columns_at_once_;
     double const start_ = seconds();
@@ -154,15 +159,14 @@ RelativeProver<Packed>::RelativeProver(int height, bool finds_equal, bool uses_l
                                        std::string const& list_directory) :
     height_{height},
     finds_equal_{finds_equal},
+    uses_less_memory_{uses_less_memory},
     is_quiet_{is_quiet},
     columns_at_once_{uses_less_memory ? 250000U : 500000U},
     format_{height},
     directory_{list_directory},
     covered_columns_{format_},
     budget_{height - 3 + 3 * finds_equal},
-    // A higher limit makes the lists of left parts longer, but there are far less
-    // right parts and tables for these
-    limit_{budget_ + 2 + 4 * uses_less_memory},
+    limit_{budget_ + 2},
     right_limit_{2 * budget_ + 1 - limit_},
     ahead_{height, NR_AHEAD, NR_STRIPS, true},
     ahead_without_chains_{height, NR_AHEAD, NR_STRIPS, false}
@@ -170,6 +174,19 @@ RelativeProver<Packed>::RelativeProver(int height, bool finds_equal, bool uses_l
 }
 
 /* ========================================================================= */
+
+// Looks ahead to the end of this board column
+template <class Packed>
+class RelativeProver<Packed>::WithinLimitFilter {
+  public:
+    explicit WithinLimitFilter(RelativeProver const& prover) : prover_(prover) {}
+    void start_row(int) {}
+    Rows rows_to_sort_last(int) const { return 0; }
+    bool is_kept(Column const& column, int row) const { return prover_.can_stay_within_limit(column, row, 0); }
+
+  private:
+    RelativeProver const& prover_;
+};
 
 // Looks ahead to the end of this board column and of the next one
 template <class Packed>
@@ -205,29 +222,21 @@ class RelativeProver<Packed>::RightFilter {
     int const nr_more_;
 };
 
-// For the board columns between a left part and the right parts. nr_more is the number
-// after this one. Only in the last one the program looks ahead to the right parts
+// For the last board column between a left part and the right parts
 template <class Packed>
 class RelativeProver<Packed>::JoiningFilter {
   public:
-    JoiningFilter(RelativeProver const& prover, ContactLookAhead& look_ahead, int nr_more) :
-        prover_(prover), look_ahead_(look_ahead), nr_more_{nr_more} {}
+    explicit JoiningFilter(ContactLookAhead& look_ahead) : look_ahead_(look_ahead) {}
     // A list can be used in parts, so row 0 can come again
     void start_row(int row) {
-        if (nr_more_) return;
         if (row == 0) look_ahead_.go_to(0);
         look_ahead_.go_to_row(row);
     }
-    Rows rows_to_sort_last(int row) const { return nr_more_ ? 0 : look_ahead_.rows_of_strip(row); }
-    bool is_kept(Column const& column, int row) const {
-        // Only the last board column goes above the limit
-        return nr_more_ ? prover_.can_stay_within_limit(column, row, nr_more_ - 1) : look_ahead_.can_finish(column, row);
-    }
+    Rows rows_to_sort_last(int row) const { return look_ahead_.rows_of_strip(row); }
+    bool is_kept(Column const& column, int row) const { return look_ahead_.can_finish(column, row); }
 
   private:
-    RelativeProver const& prover_;
     ContactLookAhead& look_ahead_;
-    int const nr_more_;
 };
 
 /* ========================================================================= */
@@ -642,7 +651,8 @@ auto RelativeProver<Packed>::gather_right_parts(std::map<int, int> const& budget
 }
 
 // Right parts that are treated as one have the same waste and about the same number of
-// stones in each strip. More groups drop more columns, but need bigger tables
+// stones in each strip. More groups drop more columns, but need bigger tables. In
+// portions there is always room for more groups
 template <class Packed>
 auto RelativeProver<Packed>::group_right_parts(PackedColumns const& right_parts) const -> std::vector<RightGroup<Packed>> {
     std::map<std::vector<int>, RightGroup<Packed>> groups_by_key;
@@ -655,8 +665,9 @@ auto RelativeProver<Packed>::group_right_parts(PackedColumns const& right_parts)
     for (Packed packed: right_parts) {
         Column const column = format_.unpack(packed);
         Rows const stones = upside_down_rows(column.stones, height_);
-        std::vector<int> key{ column.waste, column.nr_chains > 0 };
-        for (int i = 0; i + 1 < NR_STRIPS; ++i) key.push_back(count_rows(stones & strips[i]) / 2);
+        std::vector<int> key(1, column.nr_chains > 0);
+        for (int i = 0; i + 1 < NR_STRIPS; ++i) key.push_back(count_rows(stones & strips[i]) / (uses_less_memory_ ? 1 : 2));
+        key.push_back(column.waste);
         auto const inserted = groups_by_key.emplace(key, RightGroup<Packed>{{}, column.waste, column.nr_chains});
         RightGroup<Packed>& group = inserted.first->second;
         group.columns.push_back(packed);
@@ -669,25 +680,40 @@ auto RelativeProver<Packed>::group_right_parts(PackedColumns const& right_parts)
 
 template <class Packed>
 int RelativeProver<Packed>::join(List const& left, PackedColumns&& right_parts, std::string const& name) {
-    ContactLookAhead look_ahead(format_, 1, NR_STRIPS, budget_, group_right_parts(right_parts));
-    if (!look_ahead.has_groups()) return INFINITE;
-    RowTree const right_tree(format_, right_parts, true);
+    std::vector<RightGroup<Packed>> groups = group_right_parts(right_parts);
     PackedColumns().swap(right_parts);
+    if (groups.empty()) return INFINITE;
 
     doing_ = name + ", board column 1 of 2";
-    JoiningFilter first_filter(*this, look_ahead, 1);
+    WithinLimitFilter first_filter(*this);
     List const between = add_board_column(left, false, first_filter);
     print_progress(doing_, between.size());
-    doing_ = name + ", board column 2 of 2";
-    JoiningFilter last_filter(*this, look_ahead, 0);
+
+    size_t const nr_at_once = uses_less_memory_ ? NR_GROUPS_IN_PORTION : groups.size();
+    size_t const nr_portions = (groups.size() + nr_at_once - 1) / nr_at_once;
     int lowest = INFINITE;
     size_t nr_joined = 0;
-    add_board_column(between, false, last_filter, [&](PackedColumns const& columns) {
-        RowTree const left_tree(format_, columns, false);
-        lowest = std::min(lowest, PartMatcher(height_, left_tree, right_tree, budget_).find_lowest_waste());
-        nr_joined += columns.size();
-    });
-    print_progress(doing_, nr_joined);
+    for (size_t portion = 0; portion < nr_portions; ++portion) {
+        doing_ = name + ", board column 2 of 2";
+        if (nr_portions > 1) doing_ += ", portion " + std::to_string(portion + 1) + " of " + std::to_string(nr_portions);
+        std::vector<RightGroup<Packed>> together;
+        PackedColumns right_columns;
+        for (size_t i = portion * nr_at_once; i < std::min(groups.size(), (portion + 1) * nr_at_once); ++i) {
+            right_columns.insert(right_columns.end(), groups[i].columns.begin(), groups[i].columns.end());
+            together.push_back(std::move(groups[i]));
+        }
+        ContactLookAhead look_ahead(format_, 1, NR_STRIPS, budget_, std::move(together));
+        RowTree const right_tree(format_, right_columns, true);
+        PackedColumns().swap(right_columns);
+        JoiningFilter last_filter(look_ahead);
+        add_board_column(between, false, last_filter, [&](PackedColumns const& columns) {
+            RowTree const left_tree(format_, columns, false);
+            lowest = std::min(lowest, PartMatcher(height_, left_tree, right_tree, budget_).find_lowest_waste());
+            nr_joined += columns.size();
+        });
+    }
+    print_progress(name + ", board column 2 of 2" +
+                   (nr_portions > 1 ? ", " + std::to_string(nr_portions) + " portions" : ""), nr_joined);
     return lowest;
 }
 
