@@ -1017,7 +1017,8 @@ static void stop_out_of_memory() {
 static void usage(FILE* file) {
     fprintf(file,
             "Usage: prove_liberties [--threads <threads>] [--solution [--width <width>]] [--equal]\n"
-            "                       [--list_directory <directory>] [--quiet] <height> ...\n"
+            "                       [--less_memory] [--list_directory <directory>] [--quiet]\n"
+            "                       <height> ...\n"
             "Proves for each height that no group has more liberties than the formula in the\n"
             "README, on any board that is at least as wide as it is high. If the height is a\n"
             "multiple of 3 widths that are 1 (for an even height 1 or 2) less than the height\n"
@@ -1030,6 +1031,8 @@ static void usage(FILE* file) {
             "                 Needs more time and memory. Only for multiples of 3\n"
             "  --width <width>\n"
             "                 Show the group of --solution on a board of this width\n"
+            "  --less_memory  For heights that are not a multiple of 3: use less memory, but\n"
+            "                 take up to twice as long\n"
             "  --list_directory <directory>\n"
             "                 For heights that are not a multiple of 3: long lists of columns are\n"
             "                 stored in files in this directory. The files disappear when the\n"
@@ -1063,8 +1066,19 @@ static bool prove(int height, bool finds_equal, bool is_quiet, int solution_widt
     return Prover<Packed>(height, true, is_quiet).show_equal(solution_width);
 }
 
+// Threads that wait for others normally keep a processor busy. If another program
+// needs a processor too, that makes everything more than 10 times slower. OpenMP only
+// looks at this variable when the program starts, so start again
+static void let_waiting_threads_sleep(char** argv) {
+    char const* const variable = "OMP_WAIT_POLICY";
+    if (getenv(variable) || setenv(variable, "passive", 1) < 0) return;
+    execv("/proc/self/exe", argv);
+    // Only slower if this fails
+}
+
 int main(int argc, char** argv) {
-    int finds_equal = 0, is_quiet = 0, shows_solution = 0;
+    let_waiting_threads_sleep(argv);
+    int finds_equal = 0, is_quiet = 0, shows_solution = 0, uses_less_memory = 0;
     // 0 is the same as the height
     long solution_width = 0;
     std::string list_directory = ".";
@@ -1072,6 +1086,7 @@ int main(int argc, char** argv) {
         { "threads",  required_argument, nullptr, 't' },
         { "solution", no_argument, &shows_solution, 1 },
         { "width",    required_argument, nullptr, 'w' },
+        { "less_memory", no_argument, &uses_less_memory, 1 },
         { "list_directory", required_argument, nullptr, 'd' },
         { "equal",    no_argument, &finds_equal, 1 },
         { "quiet",    no_argument, &is_quiet, 1 },
@@ -1147,8 +1162,8 @@ int main(int argc, char** argv) {
                 return 2;
             }
             is_proven &= ColumnFormat<uint64_t>::nr_bits_needed(height) <= 64 ?
-                RelativeProver<uint64_t>(height, finds_equal, is_quiet, list_directory).run() :
-                RelativeProver<unsigned __int128>(height, finds_equal, is_quiet, list_directory).run();
+                RelativeProver<uint64_t>(height, finds_equal, uses_less_memory, is_quiet, list_directory).run() :
+                RelativeProver<unsigned __int128>(height, finds_equal, uses_less_memory, is_quiet, list_directory).run();
             fflush(stdout);
             continue;
         }
