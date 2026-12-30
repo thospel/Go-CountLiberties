@@ -33,7 +33,8 @@ template <class Packed>
 class RelativeProver {
   public:
     // finds_equal: look for groups with as many liberties as the formula
-    RelativeProver(int height, bool finds_equal, bool is_quiet, std::string const& list_directory);
+    // uses_less_memory: takes more time
+    RelativeProver(int height, bool finds_equal, bool uses_less_memory, bool is_quiet, std::string const& list_directory);
     // False if some combination of columns beats the formula
     bool run();
 
@@ -47,9 +48,8 @@ class RelativeProver {
     // Two parts of a board are joined after adding this number of board columns to
     // the left one. The right parts are also made by looking ahead this far
     static int const NR_AHEAD = 2;
-    static int const NR_STRIPS = 3;
-    // Of a longer list this many columns are used at once
-    static size_t const COLUMNS_AT_ONCE = 1500000;
+    // Strips for the lowest sum. These tables are always small
+    static int const NR_SUM_STRIPS = 3;
     // Covered columns are dropped after every third row, and always after the last
     static int const ROWS_BETWEEN_DROPS = 3;
 
@@ -126,6 +126,10 @@ class RelativeProver {
 
     int const height_;
     bool const finds_equal_, is_quiet_;
+    // Strips for looking ahead at the waste and at right parts
+    int const nr_strips_;
+    // Of a longer list this many columns are used at once
+    size_t const columns_at_once_;
     double const start_ = seconds();
     ColumnFormat<Packed> const format_;
     ListDirectory const directory_;
@@ -152,25 +156,28 @@ class RelativeProver {
 
 template <class Packed>
 int const RelativeProver<Packed>::NR_AHEAD;
-template <class Packed>
-int const RelativeProver<Packed>::NR_STRIPS;
 
 template <class Packed>
-RelativeProver<Packed>::RelativeProver(int height, bool finds_equal, bool is_quiet, std::string const& list_directory) :
+RelativeProver<Packed>::RelativeProver(int height, bool finds_equal, bool uses_less_memory, bool is_quiet,
+                                       std::string const& list_directory) :
     height_{height},
     finds_equal_{finds_equal},
     is_quiet_{is_quiet},
+    nr_strips_{uses_less_memory ? 4 : 3},
+    columns_at_once_{uses_less_memory ? 1000000U : 1500000U},
     format_{height},
     directory_{list_directory},
     covered_columns_{format_},
     budget_{height - 3 + 3 * finds_equal},
     most_drop_{find_most_drop(height, is_quiet)},
-    waste_limit_{(budget_ + most_drop_) / 2},
+    // A higher limit makes the lists of left parts longer, but there are far less
+    // right parts and tables for these
+    waste_limit_{(budget_ + most_drop_) / 2 + uses_less_memory},
     limit_{waste_limit_ + 1},
     right_limit_{budget_ - limit_},
     many_runs_{2 * limit_ - budget_},
-    ahead_{height, NR_AHEAD, NR_STRIPS, false},
-    ahead_minus_runs_{height, NR_AHEAD, NR_STRIPS, true}
+    ahead_{height, NR_AHEAD, NR_SUM_STRIPS, false},
+    ahead_minus_runs_{height, NR_AHEAD, NR_SUM_STRIPS, true}
 {
 }
 
@@ -184,7 +191,7 @@ class RelativeProver<Packed>::LeftFilter {
         for (int nr_board_columns = NR_AHEAD; nr_board_columns > 0; --nr_board_columns) {
             // Negative relative waste leaves a bit more
             look_aheads_.emplace_back(prover.height_, nr_board_columns, is_first_board_column, LookAhead::BETWEEN_COLUMNS,
-                                      prover.waste_limit_ + nr_board_columns + 2, NR_STRIPS);
+                                      prover.waste_limit_ + nr_board_columns + 2, prover.nr_strips_);
             look_aheads_.back().go_to(0);
         }
     }
@@ -250,11 +257,11 @@ class RelativeProver<Packed>::JoiningFilter {
 template <class Packed>
 auto RelativeProver<Packed>::make_upside_down(List const& list) const -> SortedLists {
     SortedLists result{empty_list(), std::vector<size_t>(1, 0)};
-    // As many slices as fit in COLUMNS_AT_ONCE
+    // As many slices as fit in columns_at_once_
     for (size_t begin = 0; begin < list.nr_slices();) {
         size_t end = begin, nr_columns = 0;
         do nr_columns += list.slice_size(end++);
-        while (end < list.nr_slices() && nr_columns + list.slice_size(end) <= COLUMNS_AT_ONCE);
+        while (end < list.nr_slices() && nr_columns + list.slice_size(end) <= columns_at_once_);
         PackedColumns turned;
         turned.reserve(nr_columns);
         #pragma omp parallel
@@ -329,7 +336,7 @@ void RelativeProver<Packed>::add_board_column(List const& list, bool is_first_bo
     // rows are reached. So nearly no work is done twice
     for (size_t begin = 0; begin < nr_by_low_stones.size();) {
         size_t end = begin, nr_columns = 0;
-        while (end < nr_by_low_stones.size() && (!nr_columns || nr_columns + nr_by_low_stones[end] <= COLUMNS_AT_ONCE))
+        while (end < nr_by_low_stones.size() && (!nr_columns || nr_columns + nr_by_low_stones[end] <= columns_at_once_))
             nr_columns += nr_by_low_stones[end++];
         if (!nr_columns) break;
         PackedColumns columns = columns_with_low_stones(list, upside_down, begin, end);
@@ -407,7 +414,7 @@ auto RelativeProver<Packed>::merge(SortedLists lists) const -> List {
     PackedColumns first_columns;
     for (size_t slice = 0; slice < lists.all.nr_slices(); ++slice) first_columns.push_back(lists.all.first_of_slice(slice));
     std::sort(first_columns.begin(), first_columns.end());
-    size_t const slices_at_once = std::max<size_t>(1, COLUMNS_AT_ONCE / List::COLUMNS_PER_SLICE);
+    size_t const slices_at_once = std::max<size_t>(1, columns_at_once_ / List::COLUMNS_PER_SLICE);
 
     // Columns that were read, but are for a later step
     std::vector<PackedColumns> left_over(nr_lists);
@@ -499,7 +506,7 @@ auto RelativeProver<Packed>::without_covered(List const& list) const -> List {
                 if (covered[i++]) is_covered[begin[slice] + place] = true;
     };
 
-    if (list.size() <= COLUMNS_AT_ONCE) {
+    if (list.size() <= columns_at_once_) {
         std::fill(is_used.begin(), is_used.end(), 1);
         std::fill(is_judged.begin(), is_judged.end(), 1);
         compare();
@@ -525,7 +532,7 @@ auto RelativeProver<Packed>::without_covered(List const& list) const -> List {
                 for (int counts: needed) if (!is_used[counts]) nr_new += nr_by_counts[counts];
                 return nr_new;
             };
-            if (nr_used && nr_used + count_new() > COLUMNS_AT_ONCE) {
+            if (nr_used && nr_used + count_new() > columns_at_once_) {
                 compare();
                 std::fill(is_used.begin(), is_used.end(), 0);
                 std::fill(is_judged.begin(), is_judged.end(), 0);
@@ -539,7 +546,7 @@ auto RelativeProver<Packed>::without_covered(List const& list) const -> List {
     }
 
     List result = empty_list();
-    size_t const slices_at_once = std::max<size_t>(1, COLUMNS_AT_ONCE / List::COLUMNS_PER_SLICE);
+    size_t const slices_at_once = std::max<size_t>(1, columns_at_once_ / List::COLUMNS_PER_SLICE);
     for (size_t first = 0; first < list.nr_slices(); first += slices_at_once) {
         size_t const end = std::min(first + slices_at_once, list.nr_slices());
         std::vector<PackedColumns> kept(end - first);
@@ -639,12 +646,14 @@ auto RelativeProver<Packed>::gather_right_parts(std::map<int, int> const& budget
     for (auto const& index_and_budget: budgets_by_right_index) {
         // So budget_ is the budget for all widths
         int const added_waste = budget_ - index_and_budget.second;
+        // The edge of the board
+        if (index_and_budget.first == 0 && added_waste <= budget_)
+            columns.push_back(format_.pack(Column{0, 0, 0, false, added_waste}));
         auto add = [&](Column column) {
             column.waste += added_waste;
-            if (column.waste <= budget_) columns.push_back(format_.pack(column));
+            // The limit when they were made was for the highest budget
+            if (column.waste + column.nr_chains - count_runs(column.stones) <= right_limit_) columns.push_back(format_.pack(column));
         };
-        // The edge of the board
-        if (index_and_budget.first == 0) add(Column{0, 0, 0, false, 0});
         for (Packed packed: right_parts_[index_and_budget.first].read_all()) {
             add(format_.unpack(packed));
             add(format_.unpack(format_.upside_down(packed)));
@@ -661,8 +670,8 @@ template <class Packed>
 auto RelativeProver<Packed>::group_right_parts(PackedColumns const& right_parts) const -> std::vector<RightGroup<Packed>> {
     std::map<std::vector<int>, RightGroup<Packed>> groups_by_key;
     std::vector<Rows> strips;
-    for (int i = 0, first_row = 0; i < NR_STRIPS; ++i) {
-        int const nr_rows = (height_ - first_row + NR_STRIPS - i - 1) / (NR_STRIPS - i);
+    for (int i = 0, first_row = 0; i < nr_strips_; ++i) {
+        int const nr_rows = (height_ - first_row + nr_strips_ - i - 1) / (nr_strips_ - i);
         strips.push_back(((static_cast<Rows>(1) << nr_rows) - 1) << first_row);
         first_row += nr_rows;
     }
@@ -670,7 +679,7 @@ auto RelativeProver<Packed>::group_right_parts(PackedColumns const& right_parts)
         Column const column = format_.unpack(packed);
         Rows const stones = upside_down_rows(column.stones, height_);
         std::vector<int> key{ column.waste, column.nr_chains > 0 };
-        for (int i = 0; i + 1 < NR_STRIPS; ++i) key.push_back(count_rows(stones & strips[i]));
+        for (int i = 0; i + 1 < nr_strips_; ++i) key.push_back(count_rows(stones & strips[i]));
         auto const inserted = groups_by_key.emplace(key, RightGroup<Packed>{{}, column.waste, column.nr_chains});
         RightGroup<Packed>& group = inserted.first->second;
         group.columns.push_back(packed);
@@ -683,7 +692,7 @@ auto RelativeProver<Packed>::group_right_parts(PackedColumns const& right_parts)
 
 template <class Packed>
 int RelativeProver<Packed>::join(List const& left, PackedColumns&& right_parts, std::string const& name) {
-    ContactLookAhead look_ahead(format_, NR_AHEAD, NR_STRIPS, budget_, group_right_parts(right_parts));
+    ContactLookAhead look_ahead(format_, NR_AHEAD, nr_strips_, budget_, group_right_parts(right_parts));
     if (!look_ahead.has_groups()) return INFINITE;
     RowTree const right_tree(format_, right_parts, true);
     PackedColumns().swap(right_parts);
