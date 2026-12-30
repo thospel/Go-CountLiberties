@@ -1,12 +1,14 @@
 # prove_liberties
 
-This program proves, for one board height, that no group on any board of that height has more liberties than the [formula](../README.md#hypothesis) says. It works if the height is a multiple of 3. It covers every width from the height up, and also the width that is 1 less (odd heights) or the widths that are 1 and 2 less (even heights). For example height 30 covers every width from 28 up.
+This program proves, for one board height, that no group on any board of that height has more liberties than the [formula](../README.md#hypothesis) says. It covers every width from the height up. If the height is a multiple of 3 it is much faster, and it also covers the width that is 1 less (odd heights) or the widths that are 1 and 2 less (even heights). For example height 30 covers every width from 28 up.
 
     make
     ./prove_liberties 18
     make test
 
 It needs g++ with OpenMP, nothing else. Perl and the rest of this repository are not used. `./prove_liberties --help` shows the options.
+
+Heights that are a multiple of 3:
 
 | height | time | memory |
 |---|---|---|
@@ -17,9 +19,20 @@ It needs g++ with OpenMP, nothing else. Perl and the rest of this repository are
 | 39 | 73 s | 0.7 GB |
 | 42 | 3.5 minutes | 2.0 GB |
 
-(4 cores of a 2.1 GHz Xeon.) Memory grows about 3.3 times for every next height.
+(4 cores of a 2.1 GHz Xeon.) Memory grows about 3.3 times for every next height in this table.
 
-With `--solution` it also shows a group with as many liberties as the formula, on the square board. `--width` chooses another width, with the same lower limit as the proof:
+Other heights, from 7 up:
+
+| height | time | memory |
+|---|---|---|
+| 16 | 0.8 s | 23 MB |
+| 19 | 5 s | 57 MB |
+| 20 | 11 s | 0.1 GB |
+| 22 | 45 s | 0.2 GB |
+
+For these heights long lists of columns are stored in files in the current directory. `--list_directory` chooses another directory, and with `--list_directory ""` they stay in memory. The files are never visible and disappear when the program stops, also after a crash.
+
+For heights that are a multiple of 3 `--solution` also shows a group with as many liberties as the formula, on the square board. `--width` chooses another width, with the same lower limit as the proof:
 
     ./prove_liberties --solution 27
     ./prove_liberties --solution --width 28 30
@@ -34,14 +47,16 @@ With `--solution` it also shows a group with as many liberties as the formula, o
 
 What it does not do:
 
-- Smaller widths are not covered. If the width is a multiple of 3 the board can be turned a quarter: height 27 and width 24 is covered by height 24. Boards like height 27 and width 20 belong to height 20.
-- For other heights use `count_liberties --count_chains <height>`. There the method below would work with a higher limit, but it is slower.
+- Smaller widths are not covered. The board can be turned a quarter: height 27 and width 20 is covered by height 20 and width 27.
+- It shows no boards for heights that are not a multiple of 3. Use `count_liberties --count_chains --solution <height>` for these.
 
 That a group with as many liberties as the formula exists is shown by the patterns in the main README. So together with this proof the formula is exact.
 
 # The proof
 
-`h` is the height, a multiple of 3 and at least 6. Let `m = (h-1)/2` rounded down. `n` is the width, `n >= 2m`. That is `n >= h-1` if `h` is odd and `n >= h-2` if `h` is even. Positions are (board column, row). Row 0 is the top row.
+Sections 1 to 7 are about heights that are a multiple of 3. Section 8 is about other heights. It uses the definitions and most of the lemmas of sections 1 to 5.
+
+`h` is the height. Up to section 7 it is a multiple of 3 and at least 6. Let `m = (h-1)/2` rounded down. `n` is the width, `n >= 2m`. That is `n >= h-1` if `h` is odd and `n >= h-2` if `h` is even. Positions are (board column, row). Row 0 is the top row.
 
 ## 1. Waste
 
@@ -217,10 +232,223 @@ A step does not use which column led to which other one. It is also not necessar
 
 What is shown is not based on this proof. Before a board is shown the program checks from only the stones that they are one group, counts its liberties, and compares these with the waste.
 
+## 8. Other heights
+
+From here on `h` is at least 7 and not a multiple of 3, and `n >= h`. Lemmas 1 to 5 do not use that `h` is a multiple of 3, so they are true here too. But the waste of the formula now grows with the width: the best groups waste about 1 per board column. Therefore the lowest half of a group has no fixed limit, and everything below is about the **relative waste**: the waste minus the number of complete board columns.
+
+**The budget.** With lemma 1 a group beats the formula exactly if its waste is at most `n + B(n)`, with
+
+| width | B(n) |
+|---|---|
+| `n` is a multiple of 3 | -1 |
+| `h` and `n` are both 1 more than a multiple of 3 | h - 4 |
+| otherwise | h - 3 |
+
+Let `B = h-3`, the highest of these.
+
+**The group H.** Suppose that a group beats the formula on some board of height `h` and width `n >= h`. Take the lowest such `n`, and on that board a lean group H. H turned by 180 degrees or upside down is also such a group. Let
+
+- `a(c)` be the relative waste `w(X) - c` of the first `c` board columns X of H;
+- `k(c)` the number of chains in these, `r(c)` the number of series of adjacent stones in their front;
+- `q(c) = a(c) + k(c)`;
+- `a'(c)`, `k'(c)`, `r'(c)` and `q'(c)` the same for H turned by 180 degrees.
+
+**Lemma 9.** H has a stone in every board column `c` with `2 <= c < n`, and `k(c) <= r(c)` for every `c` with `1 <= c < n`.
+
+*Proof.* Suppose there is no stone in board column `c`. Then H is completely at one side of it. Turn H if necessary, so that it is at the left. Then the last board column of the board has no stone and touches none. If `n > h`, H has the same number of liberties without that board column. On width `n-1` the formula is not higher, so H beats it there too and `n` was not the lowest. If `n = h`, the `h` points in it waste `2h`, more than `n + B`. So there is a stone.
+
+If some chain of the first `c` board columns has no stone in the front it is the complete group, and then there is no stone in the front at all. For `c >= 2` that is not possible, and for `c = 1` the front has all stones. So every chain has a stone in the front, and 2 chains are never in the same series. ∎
+
+### How much the relative waste can drop
+
+In the middle of a board some board columns waste less than 1, so the relative waste can go down. To set a limit for half a board it must be known by how much.
+
+Look at a **strip**: the board columns after board column `i` until some later `j < n`. Count for its points
+
+- the waste, by the table in section 3;
+- +1 for every stone that starts a chain;
+- for a stone with stones at its left and above: +2 if that completes a solid square of 2 by 2 stones, since that is always a loop. Otherwise -1, as if it always joins 2 chains.
+
+Let `v` be this sum minus the number of board columns of the strip. It depends on the stones alone, not on which are connected, and it is never more than what really happens (a loop is +2 and a join is -1):
+
+    v <= q(j) - q(i)
+
+The program calculates a constant C as follows. Everything is allowed as the front at the left of a strip, and the first board column may waste any amount. From there it adds board columns, with the rules of section 3 for the edge rows. For each front (stones, open points, joined point) it only keeps the lowest `v`, since everything that follows is the same. After each complete board column it drops the fronts with `v >= r - 1`, where `r` is the number of series of the front. This goes on until the fronts repeat. C is the highest `r - 1 - v` of all the fronts that were not dropped. That is at least 1.
+
+**Lemma 10.** `r(j) + q(i) - q(j) <= C + 1` for all `1 <= i < j < n`.
+
+*Proof.* Suppose this is not true for some `j`. Take the highest `i` for which it is not true, and the strip after board column `i`. If the program dropped its front after some board column `m` between `i` and `j`, then `q(m) - q(i) >= v >= r(m) - 1`. By lemma 9 `r(m) >= 1`, so `q(m) >= q(i)`, and the lemma is not true for `m` and `j` either. But `i` was the highest. So the program had this strip until `j`. If it dropped the front there, `q(j) - q(i) >= r(j) - 1`, and the left side is at most 1. Otherwise `r(j) - 1 - v <= C`, and `v <= q(j) - q(i)`. ∎
+
+**Looking ahead.** A front does not have to be kept if everything that follows from it is dropped. So the program looks ahead 5 board columns with the tables of "Looking ahead with the sum" below. It drops a front if after some number of board columns `v - r` is certainly more than -2, unless a front with `r - 1 - v` higher than expected may be possible before that. For the expected number it takes `h/3` rounded down plus 1. If C is more than that this can't be missed, and then the calculation is done again with the number that was found. If nothing higher is found it uses the expected number. Lemma 10 is also true for a number that is higher than C.
+
+**Upside down.** A strip upside down is also a strip. So of a front and its upside down version one is stored.
+
+### Limits
+
+Let `X = (B+C)/2` rounded down, plus 1, so that `2X >= B+C+1`, and let `m = 2X-B`. The first `c` board columns of H, with `r` series, `k` chains and relative waste `a`, are **within the limit** if
+
+    a + k - max(0, r - m) <= X
+
+First a lemma about the cut in the middle. A **stretch** is a series of adjacent rows in which both parts have a stone at the cut.
+
+**Lemma 11.** Cut a group in 2 parts with `k` and `k'` chains, and `r` and `r'` series of stones in the fronts. Then there are at least `k+k'-1` stretches, and with the cost of lemma 5
+
+    k + k' - cost <= r + 1    and    k + k' - cost <= r' + 1
+
+*Proof.* The contacts in one stretch are all between the same 2 chains, and it takes contacts between `k+k'-1` pairs to connect all chains. That is the first part.
+
+Suppose 2 stretches after each other are in the same series of the first part. Then in the row below the first one of these the first part has a stone and the other part has none. The point of the other part there is directly below one of its stones, so it is a liberty. A stone next to a liberty costs 1. So every stretch except the first one of each series costs at least 1. So there are at most `r + cost` stretches. The same is true for the other part. ∎
+
+**Lemma 12.** Let `t` be the lowest number of board columns `c < n` for which H is not within the limit, or `n` if there is none. Let `t'` be the same for the turned H. Then `t + t' > n`.
+
+*Proof.* Suppose `t + t' <= n`. Cut H after `j = n-t'` board columns, so `t <= j < n`. By lemma 5 `a(j) + a'(t') + cost <= B`. With lemma 11 this gives
+
+    q(j) + q'(t') <= B + 1 + r    for r = r(j) and also for r = r'(t')
+
+The turned part is not within the limit, so `q'(t') >= X + 1 + max(0, r'(t') - m)`.
+
+*If t = j*: in the same way `q(j) >= X + 1 + max(0, r(j) - m)`. With `r(j) <= m + max(0, r(j) - m)` follows `2X + 2 <= B + 1 + m`. But `B + m = 2X`.
+
+*If t < j*: `q(t) >= X+1`, and by lemma 10 `q(j) >= q(t) + r(j) - C - 1`. So `2X + 2 + r(j) - C - 1 <= B + 1 + r(j)`, or `2X <= B + C`. But `2X >= B+C+1`. ∎
+
+So `t` or `t'` is more than `n/2`. Turn H if necessary, so that `t >= t'`. Then `t > n/2`. Let `d = n-t`, so `d < t'` and `d < t`. This gives
+
+1. for every `c < t` the first `c` board columns are within the limit;
+2. for every `c <= d` the first `c` board columns of the turned H are within the limit;
+3. if `d > 0`: `a(t) + k(t) >= X+1`. (This is also true if `r(t) > m`.)
+
+Within the limit also means that `a <= X-1`, or `a + k - r + m <= X`. The program uses that for the tables of section 5, which look at the waste alone.
+
+### Covered columns
+
+Some columns are not needed, because another column can do everything they can. This is about columns with the same number of points.
+
+For a column with waste `w`, `k` chains and `i` points define its number of liberties `L` by `3L = 2i + 2k - w - (stones in the front) - 2 (open points)`, minus 1 if the newest point is a stone that is not in the bottom row. For a real part that is the number of liberties so far: each side of a stone is against a stone, against the edge, against a liberty or still free, and the rest is as in lemma 1.
+
+Let X be the first points of a lean group. Column F is **good for** X if
+
+- F has a stone in the front wherever X has one;
+- F has at least as many liberties as X, plus 1 for every open point of X that is not open in F;
+- if chains of X with stones in the same series of F are taken together, F has at most as many chains as are left. (If X has no stones, F has none. If X is finished F has 1 chain.);
+- in the top and bottom row F and X have the same: a stone, an open point or a liberty. If the next point is in the bottom row, F and X also both have a stone above it, or both not.
+
+**Lemma 13.** If F is good for X and the group adds a point, then F can add the same point, and one of the resulting columns is good for the new X.
+
+*Proof.* Let `l` be the point at the left and `u` the point above.
+
+*The edge rules of section 3* depend on the points in the top and bottom row, and on whether there is a stone above the point in the bottom row. These are the same for F and X, and X follows the rules.
+
+*An empty point.* If it touches a stone of X it also touches one of F, and both get a liberty. If it is open for X but not for F, then F gets the liberty that is needed. The number of chains does not change. The series of F can only be split, so not more chains are taken together. Each set of chains that are taken together has a stone in the front and so its own series of F, therefore F still has at least as many series as chains.
+
+*A stone.* If `l` or `u` is open in X, X gets a liberty. If it is open in F too, F gets it as well. Otherwise it was one of the open points that F has a spare liberty for. The new stone is in the series of `l` if F has a stone there, and in that of `u` if F has one there. Let these series belong to `s` different sets of chains of X. The number of sets changes by `1-s`, and `s` is at most the number of stones F has at `l` and `u`. If F has no stone there it gets a chain more, and there is one set more. If it has one, its number of chains stays the same, and the number of sets does not get lower. If it has two and `s <= 1`, F can choose to close a loop. (If the newest point is joined, `l` and `u` are in the same series, so then `s <= 1`.) If it has two and `s = 2` there is one set less, and F joins two chains, or has only 1 chain and closes a loop.
+
+*The points in the edge rows* stay the same: a new point in the top row depends on the point at its left, and changes only by the point below it. A new point in the bottom row depends on the points at its left and above it. ∎
+
+**Lemma 14.** If F is good for X the waste of F is at most that of X, and each extra stone in the front of F lowers it by at least 1 more. If X is a number of complete board columns that is within the limit, F is within the limit too.
+
+*Proof.* F has at most as many chains as X. Let there be `p` open points of X that are not open in F. Then F has at least `p` more liberties, which is `3p` in `3L`, and at most `p` fewer open points, which is `2p`. So the waste of F is lower by at least the number of extra stones. For the limit: every extra stone can lower the number of series by at most 1, so it raises `-max(0, r - m)` by at most 1, and it lowers the waste by at least 1. ∎
+
+Column F **covers** column G if
+
+- F has the stones of G, and perhaps more;
+- F has at least as many liberties as G, plus 1 for every open point of G that is not open in F;
+- F has 1 chain, or the number of chains of F is at most that of G minus the number of times that series of G grow together in F;
+- both are the same in the edge rows, as in the last condition for "good for".
+
+**Lemma 15.** If G is good for X and F covers G, then F is good for X.
+
+*Proof.* An open point of X that is not open in F is not open in G, or it is an open point of G that is not open in F. So F has enough liberties. Taking chains together along the series of F instead of those of G lowers the number of sets by at most the number of times that series of G grow together, and there is always at least 1 set. The other conditions are clear. ∎
+
+So covered columns can be dropped. The program compares columns with the same stones and with 1 stone more. Of two columns that cover each other it keeps both, so going from a dropped column to one that covers it never comes back to the same one, and in the end there is one that is not dropped. (Columns that cover each other have the same stones, open points and numbers of liberties and chains. They only differ in the joined point, or one is the upside down version of the other.) A lean group turned upside down is also lean. So after a complete board column F may also be the upside down version of a column. This drops columns only if there is one that is good for H or one that is good for H upside down, and of each column and its upside down version both are used later. From now on "a column that is good for H" also means that for H upside down.
+
+It doesn't matter when covered columns are dropped. The program does it after every third row, counted back from the last one, and after a complete board column for the complete list.
+
+**Lemma 16.** Let F be good for the first points of H. If H after a later board column `c` is within the limit, looking ahead to the end of that board column does not drop F.
+
+*Proof.* By lemma 13 F can add the same points as H, and the result is good for the first `c` board columns of H. By lemma 14 it is within the limit. So this is one of the possibilities that the tables allow, in the same way as in lemma 7. ∎
+
+### Looking ahead with the sum
+
+The tables of section 5 look at the waste and use only that the number of chains must fit in the end. For a limit on waste plus chains there is a simpler table. For every added point the waste plus the change of the number of chains depends only on the points themselves, if a stone between two others counts -1, or +2 if it completes a solid square, as for `v` above. So for each front of a strip of rows one number is enough: the lowest sum until the target. There is a second table for that sum minus the number of series of stones in the front at the target. The strips overlap as in section 5, and what is not known is guessed in the same way, so the sum over the strips is never more than for a real group. The column can be dropped if the first one is above `X` and the second one is above `X-m`, each with the waste and the chains that the column already has.
+
+For heights that are not a multiple of 3 the program divides the rows into 3 strips.
+
+### Joining two parts
+
+Let F be good for the first `c` board columns of H, and G good for the other board columns of H, turned by 180 degrees. Put these against each other.
+
+**Lemma 17.** Lemma 11 is also true for the chains, stretches, series and cost of F and G. The waste of F, that of G and the cost together are at most the waste of H.
+
+*Proof.* Take chains of the left part of H together if they have stones in the same series of F, and in the same way for G. That gives at least `k` and `k'` sets. H is connected, so there are contacts between at least `k+k'-1` pairs of these sets. F and G have stones wherever H has them, so these are also contacts between F and G, and all those in one stretch are between the same pair. So there are at least `k+k'-1` stretches. The rest of lemma 11 follows from that.
+
+Let `L*` be the liberties of F and G together, plus the open points of each that are next to a stone of the other. This is at least the number of liberties of H: an open point of the left part of H that is next to a stone at the right is also open in F, and next to a stone of G, or F has another liberty for it. The same is true for the other part. By counting as in lemma 5 the waste of F, that of G and the cost together are `2hn + 2 - 3L*`. ∎
+
+If G has no points the edge of the board takes its place, as in lemma 5.
+
+If F is the real left part of H after `t` board columns, and G is good for the `d` board columns at the right, then this lemma and point 3 give `X + 1 + w(G) + k' <= B + r' + 1`, where `w(G)` is the relative waste of G. So
+
+    w(G) + k' - r' <= B - X
+
+### The search
+
+Every list below repeats from some width on, and is only made until then. "Within the limit" uses the tables of section 5 (with the waste) and those of the sum.
+
+**Left parts.** `M(0)` is the empty board. `M(c+1)` is made from `M(c)` by adding a board column. Columns are dropped if they can't be within the limit after this board column, or can't after the next one, and if they are covered.
+
+**Right parts.** `R(d)` is made from `M(d-2)` by adding 2 board columns. Columns are dropped if they can't be within the limit after the first one of these, if they can't have `w + k - r <= B-X` after the second one, or if they are covered. For `R(1)` there is only the second one, starting from the empty board. `R(0)` is the edge of the board.
+
+**Joining.** For each `t > n/2`: start with `M(t-2)` and add 2 board columns. Columns are dropped if they can't be within the limit after the first one, if they are covered, or if they can't be put against any column of the lists `R(d)` that belong to `t` (see below). Then put each column that is left against each column of `R(d)`. The number of stretches must be at least `k+k'-1`, and the total relative waste with the cost at most `B(t+d)`.
+
+**Theorem.** If there is no such combination, no group on a board of height `h` and any width `n >= h` beats the formula.
+
+*Proof.* Suppose there is one, and take H, `t` and `d` as above. By lemma 13, 15 and 16:
+
+- `M(t-2)` has a column that is good for H, because H is within the limit after `1` to `t-1` board columns. (`t >= 4` because `n >= 7`.)
+- `R(d)` has a column G that is good for the turned H, because that is within the limit after 1 to `d` board columns. The last condition for `R(d)` was shown above.
+- After the 2 board columns that are added for joining there is a column F that is good for H: after the first one of these H is within the limit, and by lemma 17 F and G together fit within the budget. The same is true for the columns before F, so looking ahead to the right parts does not drop them.
+
+By lemma 17 F and G are a combination with enough stretches and with at most the waste of H, so within the budget. ∎
+
+**Every width.** The next list only depends on the previous one, so if `M(c)` is equal to an earlier list everything repeats from there. The program checks that the period is a multiple of 3, so that the budget repeats too. `R(d)` is made from `M(d-2)`, so it repeats in the same way. The program goes through all pairs of `t` and `d` with `d < t` and `t+d >= h`, until far enough that only pairs of lists follow that it already had.
+
+**One start for many right parts.** Many `t` start from the same list `M(t-2)`. The 2 board columns are added once for each different list. All right lists that belong to it are put together, and `B - B(n)` is added to the waste of their columns. Then the budget is `B` for all of them. The program checks that a pair of lists always has the same budget.
+
+### Looking ahead to the right parts
+
+After adding the board columns for joining, a column must fit against some right part G. The right parts are divided into **groups**: those with the same waste and the same number of stones in each strip of rows. For a group its lowest number of chains is used.
+
+In lemma 5 the cost has a term for each row, except for the contacts: 2 for each one above the first `k+k'-1`. For looking ahead only this is used: there must be at least `k+k'-1` contacts, and the other terms count. Define for a strip of rows and a group
+
+    room = contacts in the strip - starts of chains + joins
+
+where the starts and the joins are those until the last board column is added. Then the sum of the room of all strips must be at least the number of chains that the column has now, plus the lowest `k'` of the group, minus 1.
+
+For each strip, each front of the strip, each group and each possible room there is a table with the lowest waste in the strip that gives at least that room. This includes the stones next to a liberty and the open points without a stone at the other side, with the best front that any right part of the group has in this strip. The tables are calculated from the end backwards, with the same overlapping rows and the same guesses as in section 5. So for a real group they never have more waste or less room than there really is. The column is dropped if for no group the room can be divided over the strips with a total waste within the budget.
+
+In the tables the room is counted relative to the number of series in the front, and to a part of the needed contacts that is given to each strip. This only moves numbers from one side to the other. The tables for the rows of a board column are only in memory when that board column is being added. For most rows they are calculated again when they are needed.
+
+### Matching
+
+At the end many left parts are put against many right parts. Both are ordered in a tree by their rows from the top: stone, open point or liberty. A node of the tree has all columns with the same upper rows. A node of the left parts is compared with a node of the right parts, and if the pair is still possible both are divided by the next row. A pair is not possible if
+
+- the lowest waste of both plus the cost of the rows so far is more than the budget. This cost is 1 for a stone next to a liberty, 2 for an open point without a stone at the other side, and 2 for a contact directly below another contact;
+- the stretches so far, plus the most that fit in the remaining rows, are less than the lowest `k` plus the lowest `k'` minus 1.
+
+This drops nothing that is needed: the cost of lemma 5 is the cost of all rows, plus 2 for each stretch above the first `k+k'-1`. By lemma 17 there are at least that many stretches. So no part of the cost is negative.
+
+### Memory
+
+This changes nothing in what is proven:
+
+- A long list is divided into parts by the stones of its columns in the bottom rows. A board column is added to one part at a time. Columns from different parts stay different until these rows are reached, so nearly no work is done twice. The results are merged, and equal and covered columns are dropped once more.
+- Lists are stored as the differences between sorted columns, and long ones are in files.
+
 # Testing
 
-`make test` runs some heights normally and with `--solution`, and does two other things:
+`make test` runs some heights normally and some with `--solution`, and does two other things:
 
-- `prove_liberties --equal` uses a budget of `h+2`, the waste of the formula, and looks for exactly that waste. It must find it for every width. So the limits and looking ahead do not lose the best groups.
+- `prove_liberties --equal` uses the waste of the formula as the budget (`h+2` for a multiple of 3, `n + B(n) + 3` for other heights), and looks for exactly that waste. It must find it for every width. For other heights this is done for widths with each of the 3 possible remainders after division by 3. So the limits and looking ahead do not lose the best groups.
 - `test_small_boards` takes all groups on some small boards that have the property of lemma 2. It follows each of them point by point through the rules of the program, and compares with loops, edges and liberties counted directly from the stones. It cuts each group after every board column and checks lemma 5 and 6. It checks that looking ahead never drops the group if the allowed waste is exactly what the group needs, for every part of the board and with 1 to 4 strips. At heights 6 to 21 it checks that looking ahead does not change the columns after half a board (except for finished groups, see lemma 6), compared with only dropping columns with too much waste. And it runs one height with columns of 128 bits, which are normally only used above height 27.
   For going back it uses a higher budget than the program does, but still below `2h` because of lemma 6. That way there are more groups. On small boards going back must find all groups with lemma 2 and at most that waste, compared with trying every board. At heights 6, 9 and 12 groups are also found by starting between a left and a right part, without a board column between them, for each place where both waste little. Each of these must also be found by going back in the normal way.
+
+For heights that are not a multiple of 3 `test_small_boards` also does the search at heights 5, 7 and 8 with a budget that is 3 higher. It takes all groups on some small boards that have the property of lemma 2 and are within that budget, on widths from 3 up. Lemma 10, 11 and 12 and looking ahead with the sum are checked for each of these with numbers that are counted from the stones. And for each of these the lists of left parts and of right parts, and the list after adding the 2 board columns for joining, must have a column that is good for the group.
