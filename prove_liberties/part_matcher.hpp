@@ -43,6 +43,10 @@ class RowTree {
     WasteAndChains const* end_columns(uint32_t front) const { return columns_.data() + begin_[front + 1]; }
 
   private:
+    // Number is an unsigned integer that is big enough for 3 to the power of the height
+    template <class Number, class Packed>
+    void add_columns(ColumnFormat<Packed> const& format, std::vector<Packed> const& columns, bool turns_upside_down);
+
     struct Node {
         // The children follow each other
         uint32_t first_child;
@@ -57,11 +61,21 @@ class RowTree {
 
 template <class Packed>
 RowTree::RowTree(ColumnFormat<Packed> const& format, std::vector<Packed> const& columns, bool turns_upside_down) {
+    if (format.height() <= 40)
+        add_columns<uint64_t>(format, columns, turns_upside_down);
+    else if (format.height() <= 80)
+        add_columns<unsigned __int128>(format, columns, turns_upside_down);
+    else
+        throw std::out_of_range("Too many rows for a base 3 number");
+}
+
+template <class Number, class Packed>
+void RowTree::add_columns(ColumnFormat<Packed> const& format, std::vector<Packed> const& columns, bool turns_upside_down) {
     int const height = format.height();
     size_t const nr_columns = columns.size();
     if (nr_columns >= UINT32_MAX) throw std::length_error("Too many columns to match at once");
     // Base 3 number of the rows, the top row is the highest digit
-    std::vector<std::pair<uint64_t, WasteAndChains>> sorted(nr_columns);
+    std::vector<std::pair<Number, WasteAndChains>> sorted(nr_columns);
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < nr_columns; ++i) {
         Column column = format.unpack(columns[i]);
@@ -69,19 +83,19 @@ RowTree::RowTree(ColumnFormat<Packed> const& format, std::vector<Packed> const& 
             column.stones = upside_down_rows(column.stones, height);
             column.open   = upside_down_rows(column.open,   height);
         }
-        uint64_t rows = 0;
+        Number rows = 0;
         for (int row = 0; row < height; ++row)
             rows = rows * 3 + (column.stones >> row & 1 ? STONE : column.open >> row & 1 ? OPEN : LIBERTY);
         sorted[i] = { rows, WasteAndChains{static_cast<int8_t>(column.waste), static_cast<int8_t>(column.nr_chains)} };
     }
-    typedef std::pair<uint64_t, WasteAndChains> Sorted;
+    typedef std::pair<Number, WasteAndChains> Sorted;
     __gnu_parallel::sort(sorted.begin(), sorted.end(), [](Sorted const& a, Sorted const& b) {
         return a.first != b.first ? a.first < b.first : a.second.waste < b.second.waste;
     }, __gnu_parallel::balanced_quicksort_tag());
 
     // Where the columns begin of each node for the current number of rows
     std::vector<uint32_t> begin{0, static_cast<uint32_t>(nr_columns)}, next_begin;
-    uint64_t power = 1;
+    Number power = 1;
     for (int row = 1; row < height; ++row) power *= 3;
     for (int row = 0; row < height; ++row, power /= 3) {
         next_begin.clear();
@@ -93,7 +107,7 @@ RowTree::RowTree(ColumnFormat<Packed> const& format, std::vector<Packed> const& 
             Node node{static_cast<uint32_t>(first_child + next_begin.size()), WasteAndChains{INT8_MAX, INT8_MAX}, 0};
             int previous = -1;
             for (uint32_t j = begin[i]; j < begin[i+1]; ++j) {
-                int const next_point = sorted[j].first / power % 3;
+                int const next_point = static_cast<int>(sorted[j].first / power % 3);
                 if (next_point != previous) {
                     previous = next_point;
                     node.has_child |= 1 << next_point;

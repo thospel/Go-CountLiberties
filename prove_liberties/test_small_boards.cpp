@@ -443,7 +443,24 @@ struct RelativeProverTest {
         return columns;
     }
 
-    static void run(int height, int first_width, int last_width, bool uses_less_memory) {
+    // For every width the edge of the board must be one of the right parts, also with
+    // the budget for groups that beat the formula
+    static void check_right_edge(int height) {
+        for (bool finds_equal: { false, true }) {
+            Tested prover(height, finds_equal, false, true, "");
+            prover.right_parts_.push_back(prover.empty_list());
+            for (int width = height; width < height + 3; ++width) {
+                std::vector<Column> const right_parts = unpack(prover, prover.gather_right_parts({{ 0, prover.budget(width) }}));
+                check(right_parts.size() == 1 && !right_parts[0].stones && !right_parts[0].nr_chains &&
+                      right_parts[0].waste + prover.budget(width) == prover.budget_,
+                      "the right edge is missing", height, width, 0);
+            }
+        }
+    }
+
+    // Without some_groups it finds all groups
+    static void run(int height, int first_width, int last_width, bool uses_less_memory,
+                    std::vector<Stones> const& some_groups = std::vector<Stones>()) {
         Tested prover(height, true, uses_less_memory, true, "");
         prover.make_left_parts();
         prover.make_right_parts();
@@ -468,8 +485,8 @@ struct RelativeProverTest {
                 joined[left_width] = unpack(prover, prover.add_board_column(between, false, last_filter).read_all());
             }
 
-            std::vector<Stones> groups;
-            find_groups(Stones(), height, width, prover.budget(width), groups);
+            std::vector<Stones> groups = some_groups;
+            if (groups.empty()) find_groups(Stones(), height, width, prover.budget(width), groups);
             #pragma omp parallel for schedule(dynamic, 8) reduction(+:nr_groups, nr_with_right_part)
             for (size_t i = 0; i < groups.size(); ++i) {
                 Stones const& stones = groups[i];
@@ -552,9 +569,25 @@ int main() {
     test_board_size(4, 6);
     test_board_size(6, 4);
     for (int height: { 6, 9, 12, 15, 18, 21 }) HalfBoardTest::run(height);
+    for (int height: { 7, 8, 10, 11, 22, 23, 25 }) RelativeProverTest::check_right_edge(height);
     RelativeProverTest::run(5, 3, 10, false);
     RelativeProverTest::run(7, 3, 6, false);
     RelativeProverTest::run(8, 3, 5, false);
+    // Groups on the board of height 7 and width 8 with 33 liberties, as many as the
+    // formula. Lemma 12 is not true for these if the limit is 1 lower
+    for (bool uses_less_memory: { false, true })
+        RelativeProverTest::run(7, 8, 8, uses_less_memory, {
+            // ........
+            // OOOOOOOO
+            // ......O.
+            // .OO..OO.
+            // .O....O.
+            // .OOOOOO.
+            // ........
+            { 0x02, 0x3a, 0x2a, 0x22, 0x22, 0x2a, 0x3e, 0x02 },
+            // The same with the stone in the last column 4 rows lower, or in both rows
+            { 0x02, 0x3a, 0x2a, 0x22, 0x22, 0x2a, 0x3e, 0x20 },
+            { 0x02, 0x3a, 0x2a, 0x22, 0x22, 0x2a, 0x3e, 0x22 }});
     RelativeProverTest::run(5, 3, 9, true);
     RelativeProverTest::run(8, 3, 4, true);
     // Normally only used for higher boards

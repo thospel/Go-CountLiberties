@@ -622,8 +622,9 @@ auto RelativeProver<Packed>::gather_right_parts(std::map<int, int> const& budget
     for (auto const& index_and_budget: budgets_by_right_index) {
         // So budget_ is the budget for all widths
         int const added_waste = budget_ - index_and_budget.second;
-        // The edge of the board
-        if (index_and_budget.first == 0 && added_waste <= budget_)
+        // The edge of the board. A left part can have negative relative waste, so this
+        // is needed even if added_waste is more than budget_
+        if (index_and_budget.first == 0)
             columns.push_back(format_.pack(Column{0, 0, 0, false, added_waste}));
         auto add = [&](Column column) {
             column.waste += added_waste;
@@ -705,9 +706,16 @@ int RelativeProver<Packed>::find_lowest_waste(int width_residue) {
                 throw std::logic_error("The same lists are used for widths with a different budget");
         }
     int lowest = INFINITE;
-    for (auto const& left: budgets)
-        lowest = std::min(lowest, join(left_parts_[left.first], gather_right_parts(left.second),
+    for (auto const& left: budgets) {
+        PackedColumns right_parts = gather_right_parts(left.second);
+        // Without the edge of the board some widths would not be searched
+        auto const edge = left.second.find(0);
+        if (edge != left.second.end() &&
+            !std::binary_search(right_parts.begin(), right_parts.end(), format_.pack(Column{0, 0, 0, false, budget_ - edge->second})))
+            throw std::logic_error("The right edge of the board is missing");
+        lowest = std::min(lowest, join(left_parts_[left.first], std::move(right_parts),
                                        "joining after width " + std::to_string(left.first)));
+    }
     return lowest;
 }
 
