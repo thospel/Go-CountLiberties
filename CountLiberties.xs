@@ -4836,6 +4836,12 @@ class CountChains {
     // size is BYTES, or more if the columns of a single lower_rows need that
     struct ColumnMemory {
         static size_t const BYTES = 1 << 20;
+        // How many of these are allocated at the same time. There can be unused
+        // memory between aligned allocations. If the system uses huge pages for all
+        // memory these gaps really take memory, so there must be few allocations
+        static size_t const ALLOCATED_TOGETHER = 32;
+        // The size of a huge page on x86_64
+        static size_t const ALLOCATION_ALIGNMENT = 1 << 21;
 
         size_t nr_bytes;
         // How many lower_rows still need it, plus one if a thread is filling it
@@ -5310,8 +5316,13 @@ class CountChains {
     BestColumns* best_columns_ = nullptr;
 
     std::vector<ColumnsBeingMade> being_made_by_thread_;
-    std::mutex mutex_;		// Protects unused_column_memory_ and nr_if_many
+    std::mutex mutex_;		// Protects nr_if_many and the next members
     std::vector<ColumnMemory *> unused_column_memory_;
+    // Memory for ColumnMemory::ALLOCATED_TOGETHER times a ColumnMemory of
+    // ColumnMemory::BYTES each. Only freed by the destructor
+    std::vector<char *> allocations_;
+    // How many ColumnMemory at the end of the last allocation were never used
+    size_t nr_never_used_ = 0;
     // Last since threads must be gone before the rest is destroyed
     Workers workers_;
 };
@@ -5422,7 +5433,7 @@ CountChains::~CountChains() {
     for (auto& being_made: being_made_by_thread_) stop_filling_column_memory(being_made);
     for (auto column_set: {&columns_, &next_columns_})
         for (auto& columns: column_set->by_lower_rows) release_columns(columns);
-    for (auto column_memory: unused_column_memory_) free(column_memory);
+    for (auto allocation: allocations_) free(allocation);
     free(best_columns_);
 }
 
@@ -5564,6 +5575,13 @@ void CountChains::make_release_order() {
 
 // The caller counts as one user
 auto CountChains::new_column_memory(size_t nr_bytes) -> ColumnMemory* {
+    auto allocate = [this](size_t alignment, size_t nr_allocated_bytes) {
+        void* allocated;
+        if (posix_memalign(&allocated, alignment, nr_allocated_bytes))
+            throw std::runtime_error("Not enough memory at " + board_position());
+        return static_cast<char *>(allocated);
+    };
+    char* address;
     if (nr_bytes == ColumnMemory::BYTES) {
         std::unique_lock<std::mutex> lock{mutex_};
         if (!unused_column_memory_.empty()) {
@@ -5572,10 +5590,16 @@ auto CountChains::new_column_memory(size_t nr_bytes) -> ColumnMemory* {
             column_memory->nr_users = 1;
             return column_memory;
         }
-    }
-    void* address;
-    if (posix_memalign(&address, ColumnMemory::BYTES, nr_bytes))
-        throw std::runtime_error("Not enough memory at " + board_position());
+        if (nr_never_used_ == 0) {
+            // So that adding the allocation can't fail
+            allocations_.reserve(allocations_.size() + 1);
+            allocations_.emplace_back(allocate(ColumnMemory::ALLOCATION_ALIGNMENT, ColumnMemory::ALLOCATED_TOGETHER * ColumnMemory::BYTES));
+            nr_never_used_ = ColumnMemory::ALLOCATED_TOGETHER;
+        }
+        address = allocations_.back() + (ColumnMemory::ALLOCATED_TOGETHER - nr_never_used_) * ColumnMemory::BYTES;
+        --nr_never_used_;
+    } else
+        address = allocate(ColumnMemory::BYTES, nr_bytes);
     auto column_memory = new(address) ColumnMemory;
     column_memory->nr_bytes = nr_bytes;
     column_memory->nr_users = 1;
