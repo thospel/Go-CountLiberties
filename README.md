@@ -81,7 +81,7 @@ The basic output of a program run like:
 Looks something like this:
 
     git revision 50691f8874bc62d23ae3e677e38fc50d5073a724, parent 5e67688a84d445b6fbc5e9a99426b6d41228334d
-    Height =  7, 7x7 will be in [29, 33], 4 threads
+    Height =  7, 7x7 will be in [29, 33], 4 threads, jemalloc
      width  1:   2 (   0.0 s,        19 columns, 08F54132D63BF9E9 sig,    61896 KiB)
      width  2:   7 (   0.0 s,        40 columns, 78A7D38C13098F50 sig,    61896 KiB)
      width  3:  14 (   0.0 s,        77 columns, 840DE653260F933C sig,    61896 KiB)
@@ -102,9 +102,9 @@ In the top line
 
 The next line
 
-    Height =  7, 7x7 will be in [29, 33], 4 threads
+    Height =  7, 7x7 will be in [29, 33], 4 threads, jemalloc
 
-indicates that the program will now look for the maximum number of liberties a group can have for boards of height 7 and widths from 1 to infinity. In this example it will be using *4* threads for this which usually gives a good speedup since the code parallelizes extremely well.
+indicates that the program will now look for the maximum number of liberties a group can have for boards of height 7 and widths from 1 to infinity. In this example it will be using *4* threads for this which usually gives a good speedup since the code parallelizes extremely well. The last word is the memory allocator that is really being used, *jemalloc* here.
 
 It will also do a prediction about in what range the answer will fall for a square board (7 x 7). The maximum is based on:
 
