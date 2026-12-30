@@ -344,11 +344,16 @@ void RelativeProver<Packed>::add_board_column(List const& list, bool is_first_bo
                 }, __gnu_parallel::balanced_quicksort_tag());
             }
             std::vector<PackedColumns> made(omp_get_max_threads());
-            #pragma omp parallel for schedule(dynamic, 512)
-            for (size_t i = 0; i < columns.size(); ++i)
-                add_point(height_, format_.unpack(columns[i]), row, is_first_board_column, [&](Column const& column) {
-                    if (filter.is_kept(column, row)) made[omp_get_thread_num()].push_back(format_.pack(column));
-                });
+            #pragma omp parallel
+            {
+                PackedColumns by_thread;
+                #pragma omp for schedule(dynamic, 512) nowait
+                for (size_t i = 0; i < columns.size(); ++i)
+                    add_point(height_, format_.unpack(columns[i]), row, is_first_board_column, [&](Column const& column) {
+                        if (filter.is_kept(column, row)) by_thread.push_back(format_.pack(column));
+                    });
+                made[omp_get_thread_num()].swap(by_thread);
+            }
             PackedColumns().swap(columns);
             size_t nr_made = 0;
             for (auto const& by_thread: made) nr_made += by_thread.size();

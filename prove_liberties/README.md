@@ -29,6 +29,7 @@ Other heights, from 7 up:
 | 19 | 5 s | 57 MB |
 | 20 | 11 s | 0.1 GB |
 | 22 | 45 s | 0.2 GB |
+| 23 | 110 s | 0.4 GB |
 
 For these heights long lists of columns are stored in files in the current directory. `--list_directory` chooses another directory, and with `--list_directory ""` they stay in memory. The files are never visible and disappear when the program stops, also after a crash.
 

@@ -20,13 +20,24 @@ class LowestSum {
     // Up to nr_board_columns board columns are looked ahead. subtracts_runs: at
     // the end the number of series of stones is subtracted
     LowestSum(int height, int nr_board_columns, int nr_strips, bool subtracts_runs);
+    LowestSum(LowestSum const&) = delete;
+    LowestSum& operator=(LowestSum const&) = delete;
 
     // The lowest waste plus change of the number of chains of all points that
     // still have to be added, when the newest point is in this row, until
     // nr_more board columns after this one are complete
     int until_end(Rows stones, Rows open, bool is_joined, int row, int nr_more) const {
         int sum = 0;
-        for (auto const& strip: strips_) sum += strip.until_end(patterns_, height_, stones, open, is_joined, row, nr_more);
+        size_t const nr_strips = strips_.size();
+        StripAfterRow const* const strips = &strips_after_rows_[(nr_more * height_ + row) * nr_strips];
+        for (size_t i = 0; i < nr_strips; ++i) {
+            StripAfterRow const& strip = strips[i];
+            Rows const strip_stones = stones >> strip.top_row, strip_open = open >> strip.top_row;
+            size_t const done = patterns_.number(strip_stones & strip.done_rows, strip_open & strip.done_rows);
+            size_t const not_done = patterns_.number(strip_stones >> strip.nr_done & strip.other_rows,
+                                                     strip_open   >> strip.nr_done & strip.other_rows);
+            sum += (is_joined ? strip.sums_if_joined : strip.sums)[done * strip.nr_not_done_patterns + not_done];
+        }
         return sum;
     }
     // The same from a complete board column until nr_board_columns after it
@@ -56,8 +67,6 @@ class LowestSum {
 
     struct Strip {
         Rows rows(Rows board_rows) const { return board_rows >> top_row & ((static_cast<Rows>(1) << nr_rows) - 1); }
-        int until_end(Patterns const& patterns, int height, Rows stones, Rows open, bool is_joined,
-                      int row, int nr_more) const;
 
         // Except for the first strip the top row belongs to the strip above, see
         // LookAhead
@@ -72,12 +81,25 @@ class LowestSum {
         std::vector<std::vector<Sums>> after_rows, after_joined;
     };
 
+    // The table of a strip when the newest point is in a certain row of the board
+    struct StripAfterRow {
+        // If the newest point is not in this strip it does not matter if it is joined
+        int8_t const* sums;
+        int8_t const* sums_if_joined;
+        size_t nr_not_done_patterns;
+        // Both without the rows above them
+        Rows done_rows, other_rows;
+        int top_row, nr_done;
+    };
+
     Sums before_row_below(Strip const& strip, Sums const& sums) const;
     Sums before_point(Strip const& strip, Sums const& sums, Sums const& sums_if_joined, int row, bool is_joined) const;
 
     int const height_, nr_board_columns_;
     Patterns const patterns_;
     std::vector<Strip> strips_;
+    // Index is board columns after this one, then the row, then the strip
+    std::vector<StripAfterRow> strips_after_rows_;
 };
 
 inline LowestSum::LowestSum(int height, int nr_board_columns, int nr_strips, bool subtracts_runs) :
@@ -112,6 +134,19 @@ inline LowestSum::LowestSum(int height, int nr_board_columns, int nr_strips, boo
         }
         strips_.push_back(std::move(strip));
     }
+
+    for (int nr_more = 0; nr_more < nr_board_columns; ++nr_more)
+        for (int row = 0; row < height; ++row)
+            for (Strip const& strip: strips_) {
+                // Is the point below the strip done too?
+                bool const is_complete = row + 1 > strip.top_row + strip.nr_rows || row + 1 == height;
+                int const nr_done = std::min(std::max(row + 1 - strip.top_row, 0), strip.nr_rows), nr_others = strip.nr_rows - nr_done;
+                Sums const& sums = is_complete ? strip.complete[nr_more] : strip.after_rows[nr_more][nr_done];
+                bool const can_be_joined = nr_done > 0 && nr_others > 0;
+                strips_after_rows_.push_back(StripAfterRow{
+                    sums.data(), can_be_joined ? strip.after_joined[nr_more][nr_done].data() : sums.data(), patterns_.count(nr_others),
+                    (static_cast<Rows>(1) << nr_done) - 1, (static_cast<Rows>(1) << nr_others) - 1, strip.top_row, nr_done});
+            }
 }
 
 // The point below the strip can still make a liberty of an open point
@@ -168,18 +203,6 @@ inline auto LowestSum::before_point(Strip const& strip, Sums const& sums, Sums c
     }
     if (lowest < INT8_MIN / 2) throw std::overflow_error("The lowest sum of a strip does not fit in 8 bits");
     return before;
-}
-
-inline int LowestSum::Strip::until_end(Patterns const& patterns, int height, Rows stones, Rows open,
-                                       bool is_joined, int row, int nr_more) const {
-    Rows const strip_stones = rows(stones), strip_open = rows(open);
-    int const nr_done = std::max(row + 1 - top_row, 0);
-    if (nr_done > nr_rows || (nr_done == nr_rows && top_row + nr_rows == height))
-        return complete[nr_more][patterns.number(strip_stones, strip_open)];
-    Rows const done = (static_cast<Rows>(1) << nr_done) - 1;
-    auto const& sums = is_joined && nr_done > 0 && nr_done < nr_rows ? after_joined[nr_more][nr_done] : after_rows[nr_more][nr_done];
-    return sums[patterns.number(strip_stones & done, strip_open & done) * patterns.count(nr_rows - nr_done) +
-                patterns.number(strip_stones >> nr_done, strip_open >> nr_done)];
 }
 
 #endif /* LOWEST_SUM_HPP */
