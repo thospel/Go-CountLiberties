@@ -479,7 +479,8 @@ struct RelativeProverTest {
                 ContactLookAhead look_ahead(prover.format_, 1, Tested::NR_STRIPS, prover.budget_,
                                             prover.group_right_parts(right_parts));
                 if (!look_ahead.has_groups()) continue;
-                Tested::JoiningFilter first_filter(prover, look_ahead, 1), last_filter(prover, look_ahead, 0);
+                Tested::WithinLimitFilter first_filter(prover);
+                Tested::JoiningFilter last_filter(look_ahead);
                 auto const between = prover.add_board_column
                     (prover.left_parts_[prover.left_index(left_width - Tested::NR_AHEAD)], false, first_filter);
                 joined[left_width] = unpack(prover, prover.add_board_column(between, false, last_filter).read_all());
