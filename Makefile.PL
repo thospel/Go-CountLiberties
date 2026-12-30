@@ -251,7 +251,7 @@ EOF
 # REVISION_CHECK=0
 # Only recreate revision.cpp after a commit:
 # REVISION_CHECK=-1
-subdirs ::
+revision.cpp : FORCE
 	$(NOECHO) $(FULLPERL) bin/revision_check --blib revision.cpp
 
 .c: typemap
