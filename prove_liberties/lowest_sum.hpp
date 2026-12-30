@@ -54,11 +54,6 @@ class LowestSum {
         Strip const& s = strips_[strip];
         return s.complete[nr_board_columns][patterns_.number(s.rows(stones), s.rows(open))];
     }
-    // The lowest of_strip() for any front
-    int lowest_of_strip(int strip, int nr_board_columns) const {
-        auto const& sums = strips_[strip].complete[nr_board_columns];
-        return *std::min_element(sums.begin(), sums.end());
-    }
     // The row below the strip
     int end_row(int strip) const { return strips_[strip].top_row + strips_[strip].nr_rows; }
 
