@@ -9,8 +9,11 @@
 #include <climits>
 #include <cstdint>
 #include <cstdio>
+#include <map>
 #include <random>
 #include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include <omp.h>
@@ -47,15 +50,31 @@ class MostDrop {
     // Lowest sum of the first board column, if the point at the left of the newest
     // one is a LIBERTY, OPEN or a STONE
     typedef std::array<int, 3> SumByLeft;
-    struct TopRows {
+    // Some of the rows of the first board column
+    struct FirstRows {
         Rows stones, open;
         SumByLeft sums;
     };
 
     static int const SUM_BITS = 7, SUM_OF_ZERO = 40, IMPOSSIBLE = 1000;
-    // Board columns that are looked ahead, and strips for that. For the first
-    // board column more strips are used, so some are complete early
+    // Board columns that are looked ahead, and strips for that
     static int const NR_AHEAD = 5, NR_STRIPS = 2;
+    // The first board column is made from two halves with the rows of the 2 strips.
+    // For one of them: the lowest sum in its rows of the first board column plus of
+    // the board columns after that. Index is the number of board columns after the
+    // first one. At the end the number of series of stones is subtracted
+    typedef std::array<int16_t, NR_AHEAD> SumsAhead;
+    // Bottom halves that are equal in everything that decides if they fit
+    struct BottomHalves {
+        SumsAhead sums;
+        // The part of the first board column in these sums
+        int16_t sum;
+        std::vector<std::pair<Rows, Rows>> stones_and_open;
+    };
+    // Index is the last point of the top half, the point at the left of that one,
+    // and if that last point is OPEN: does the first point of the bottom half make
+    // it a liberty?
+    typedef std::array<std::array<std::array<std::vector<BottomHalves>, 2>, 3>, 3> AllBottomHalves;
     // The first board column is divided in jobs that share all but these rows
     static int const NR_JOB_ROWS = 17;
     // Rows that are converted to base 3 at once, and 3 to that power
@@ -106,11 +125,14 @@ class MostDrop {
     void add_board_column_parallel(Fronts& fronts) const;
 
     // Everything is possible at the left of the first board column. Adds the rows
-    // from this row until end_row, and calls f(TopRows) for each result
+    // from this row until end_row, and calls f(FirstRows) for each result
     template <class Function>
-    void add_first_rows(TopRows const& top, int row, int end_row, Function const& f) const;
-    // Can fronts with these rows at the top matter?
-    bool can_top_matter(Rows stones, Rows open, int nr_rows, int sum) const;
+    void add_first_rows(FirstRows const& done, int row, int end_row, Function const& f) const;
+    AllBottomHalves make_bottom_halves(int first_row) const;
+    // Calls f(stones, open, sum) for the first board columns with this top half that
+    // can matter. The same front can come more than once
+    template <class Function>
+    void add_bottom_halves(FirstRows const& top, int nr_rows, AllBottomHalves const& all_bottoms, Function const& f) const;
     // The fronts after 2 board columns
     Fronts first_two_board_columns();
     void look_at_drops(Fronts const& fronts);
@@ -120,10 +142,7 @@ class MostDrop {
     int highest_ = 0;
     std::vector<uint32_t> powers_of_rows_;
     std::vector<uint16_t> stones_of_digit_, open_of_digit_;
-    LowestSum const ahead_, ahead_small_strips_;
-    // Index is board columns after this one, then the strip. The lowest sum of all
-    // strips below that one
-    std::vector<std::vector<int>> lowest_below_;
+    LowestSum const ahead_;
 };
 
 template <class Packed>
@@ -134,8 +153,7 @@ MostDrop<Packed>::MostDrop(int height, int expected, bool is_quiet) :
     powers_of_rows_(1 << DIGIT_ROWS, 0),
     stones_of_digit_(NR_DIGITS),
     open_of_digit_(NR_DIGITS),
-    ahead_{height, NR_AHEAD, NR_STRIPS, true},
-    ahead_small_strips_{height, NR_AHEAD, std::max(2, height / 4), true}
+    ahead_{height, NR_AHEAD, NR_STRIPS, true}
 {
     if (!fits(height)) throw std::out_of_range("A front does not fit in the available bits");
     for (int rows = 1; rows <= static_cast<int>(DIGIT_MASK); ++rows) {
@@ -150,13 +168,6 @@ MostDrop<Packed>::MostDrop(int height, int expected, bool is_quiet) :
             stones_of_digit_[digit] = stones;
             open_of_digit_[digit] = open;
         }
-    int const nr_strips = ahead_small_strips_.nr_strips();
-    for (int nr_more = 0; nr_more + 1 < NR_AHEAD; ++nr_more) {
-        std::vector<int> lowest(nr_strips, 0);
-        for (int strip = nr_strips - 1; strip > 0; --strip)
-            lowest[strip-1] = lowest[strip] + ahead_small_strips_.lowest_of_strip(strip, nr_more + 1);
-        lowest_below_.push_back(lowest);
-    }
 }
 
 // From high to low: base 3 number of the rows (2 for a stone, 1 for an open
@@ -272,37 +283,15 @@ void MostDrop<Packed>::add_board_column_parallel(Fronts& fronts) const {
 }
 
 template <class Packed>
-bool MostDrop<Packed>::can_top_matter(Rows stones, Rows open, int nr_rows, int sum) const {
-    int last = 0;
-    while (last < ahead_small_strips_.nr_strips() && ahead_small_strips_.end_row(last) != nr_rows) ++last;
-    // Only looks if some strips are complete. The full front is tested elsewhere
-    if (last == ahead_small_strips_.nr_strips() || nr_rows == height_) return true;
-    Rows const last_row = static_cast<Rows>(1) << (nr_rows - 1);
-    return can_matter(NR_AHEAD - 1, [&](int nr_more) {
-        int lowest = sum - (nr_more + 1) + lowest_below_[nr_more][last];
-        for (int strip = 0; strip <= last; ++strip) {
-            int of_strip = ahead_small_strips_.of_strip(strip, stones, open, nr_more + 1);
-            // The point below can still make a liberty of an open point
-            if (strip == last && (open & last_row))
-                of_strip = std::min(of_strip, ahead_small_strips_.of_strip(strip, stones, open & ~last_row, nr_more + 1));
-            lowest += of_strip;
-        }
-        return lowest;
-    });
-}
-
-template <class Packed>
 template <class Function>
-void MostDrop<Packed>::add_first_rows(TopRows const& top, int row, int end_row, Function const& f) const {
-    SumByLeft const& sums = top.sums;
-    int const lowest = std::min({sums[LIBERTY], sums[OPEN], sums[STONE]});
-    if (row && !can_top_matter(top.stones, top.open, row, lowest - 1)) return;
+void MostDrop<Packed>::add_first_rows(FirstRows const& done, int row, int end_row, Function const& f) const {
     if (row == end_row) {
-        f(top);
+        f(done);
         return;
     }
+    SumByLeft const& sums = done.sums;
     Rows const here = static_cast<Rows>(1) << row, above_row = here >> 1;
-    bool const above_stone = top.stones & above_row, above_open = top.open & above_row;
+    bool const above_stone = done.stones & above_row, above_open = done.open & above_row;
     bool const above_liberty = row && !above_stone && !above_open;
     bool const is_edge = row == 0 || row == height_ - 1;
     // The lowest sum if the point at the left is this one. At the left an open point
@@ -319,10 +308,10 @@ void MostDrop<Packed>::add_first_rows(TopRows const& top, int row, int end_row, 
     if (!(row == 1 && above_stone)) {
         SumByLeft const next{{ sum_if_left(LIBERTY), add(sum_if_left(OPEN), 2), add(sum_if_left(STONE), above_stone) }};
         if (above_stone)
-            add_first_rows(TopRows{top.stones, top.open, next}, row + 1, end_row, f);
+            add_first_rows(FirstRows{done.stones, done.open, next}, row + 1, end_row, f);
         else {
-            add_first_rows(TopRows{top.stones, top.open | here, {{ next[LIBERTY], next[OPEN], IMPOSSIBLE }}}, row + 1, end_row, f);
-            add_first_rows(TopRows{top.stones, top.open, {{ IMPOSSIBLE, IMPOSSIBLE, next[STONE] }}}, row + 1, end_row, f);
+            add_first_rows(FirstRows{done.stones, done.open | here, {{ next[LIBERTY], next[OPEN], IMPOSSIBLE }}}, row + 1, end_row, f);
+            add_first_rows(FirstRows{done.stones, done.open, {{ IMPOSSIBLE, IMPOSSIBLE, next[STONE] }}}, row + 1, end_row, f);
         }
     }
 
@@ -338,14 +327,69 @@ void MostDrop<Packed>::add_first_rows(TopRows const& top, int row, int end_row, 
                      add(if_left_stone, waste) }};
     if (is_edge) next[LIBERTY] = next[STONE] = IMPOSSIBLE;
     if (std::min({next[LIBERTY], next[OPEN], next[STONE]}) < IMPOSSIBLE)
-        add_first_rows(TopRows{top.stones | here, top.open & ~above_row, next}, row + 1, end_row, f);
+        add_first_rows(FirstRows{done.stones | here, done.open & ~above_row, next}, row + 1, end_row, f);
+}
+
+template <class Packed>
+auto MostDrop<Packed>::make_bottom_halves(int first_row) const -> AllBottomHalves {
+    AllBottomHalves all;
+    Rows const above = static_cast<Rows>(1) << (first_row - 1);
+    #pragma omp parallel for schedule(dynamic, 1)
+    for (int number = 0; number < 9; ++number) {
+        int const last_point = number / 3, left = number % 3;
+        FirstRows start{last_point == STONE ? above : 0, last_point == OPEN ? above : 0, {{ IMPOSSIBLE, IMPOSSIBLE, IMPOSSIBLE }}};
+        start.sums[left] = 0;
+        std::array<std::map<std::pair<SumsAhead, int16_t>, std::vector<std::pair<Rows, Rows>>>, 2> bottoms_by_sums;
+        add_first_rows(start, first_row, height_, [&](FirstRows const& bottom) {
+            int const sum = std::min({bottom.sums[LIBERTY], bottom.sums[OPEN], bottom.sums[STONE]});
+            if (sum >= IMPOSSIBLE) return;
+            SumsAhead sums;
+            for (int nr_more = 0; nr_more < NR_AHEAD; ++nr_more)
+                sums[nr_more] = sum + ahead_.of_strip(1, bottom.stones, bottom.open, nr_more);
+            bool const makes_liberty = start.open & ~bottom.open;
+            bottoms_by_sums[makes_liberty][std::make_pair(sums, static_cast<int16_t>(sum))].emplace_back(bottom.stones, bottom.open);
+        });
+        for (int makes_liberty = 0; makes_liberty < 2; ++makes_liberty)
+            for (auto& bottoms: bottoms_by_sums[makes_liberty])
+                all[last_point][left][makes_liberty].push_back
+                    (BottomHalves{bottoms.first.first, bottoms.first.second, std::move(bottoms.second)});
+    }
+    return all;
+}
+
+template <class Packed>
+template <class Function>
+void MostDrop<Packed>::add_bottom_halves(FirstRows const& top, int nr_rows, AllBottomHalves const& all_bottoms, Function const& f) const {
+    Rows const last_row = static_cast<Rows>(1) << (nr_rows - 1);
+    int const last_point = top.stones & last_row ? STONE : top.open & last_row ? OPEN : LIBERTY;
+    for (int makes_liberty = 0; makes_liberty < 1 + (last_point == OPEN); ++makes_liberty) {
+        Rows const open = makes_liberty ? top.open & ~last_row : top.open;
+        SumsAhead top_sums;
+        for (int nr_more = 0; nr_more < NR_AHEAD; ++nr_more)
+            top_sums[nr_more] = ahead_.of_strip(0, top.stones, open, nr_more) - (nr_more + 1);
+        for (int left: { LIBERTY, OPEN, STONE }) {
+            int const top_sum = top.sums[left];
+            if (top_sum >= IMPOSSIBLE) continue;
+            for (BottomHalves const& bottoms: all_bottoms[last_point][left][makes_liberty])
+                if (can_matter(NR_AHEAD, [&](int nr_more) { return top_sum + top_sums[nr_more] + bottoms.sums[nr_more]; }))
+                    for (auto const& bottom: bottoms.stones_and_open)
+                        f(top.stones | bottom.first, open | bottom.second, top_sum + bottoms.sum - 1);
+        }
+    }
 }
 
 template <class Packed>
 auto MostDrop<Packed>::first_two_board_columns() -> Fronts {
-    int const nr_top_rows = std::max(1, height_ - NR_JOB_ROWS);
-    std::vector<TopRows> jobs;
-    add_first_rows(TopRows{0, 0, {{ 0, IMPOSSIBLE, IMPOSSIBLE }}}, 0, nr_top_rows, [&](TopRows const& top) { jobs.push_back(top); });
+    int const nr_top_rows = ahead_.end_row(0);
+    AllBottomHalves const all_bottoms = make_bottom_halves(nr_top_rows);
+    // Top halves with the same first rows are together
+    std::map<std::pair<Rows, Rows>, std::vector<FirstRows>> tops_by_first_rows;
+    Rows const first_rows = (static_cast<Rows>(1) << std::max(1, height_ - NR_JOB_ROWS)) - 1;
+    add_first_rows(FirstRows{0, 0, {{ 0, IMPOSSIBLE, IMPOSSIBLE }}}, 0, nr_top_rows, [&](FirstRows const& top) {
+        tops_by_first_rows[std::make_pair(top.stones & first_rows, top.open & first_rows)].push_back(top);
+    });
+    std::vector<std::vector<FirstRows>> jobs;
+    for (auto& tops: tops_by_first_rows) jobs.push_back(std::move(tops.second));
     // Jobs that need much time follow each other
     std::shuffle(jobs.begin(), jobs.end(), std::mt19937(1));
 
@@ -361,20 +405,16 @@ auto MostDrop<Packed>::first_two_board_columns() -> Fronts {
         for (size_t i = 0; i < jobs.size(); ++i) {
             Fronts from_job;
             int highest = 0;
-            add_first_rows(jobs[i], nr_top_rows, height_, [&](TopRows const& all) {
-                int const lowest = std::min({all.sums[LIBERTY], all.sums[OPEN], all.sums[STONE]});
-                if (!all.stones || lowest >= IMPOSSIBLE) return;
-                Front const front{all.stones, all.open, false, lowest - 1};
-                if (drop(front) < 1) return;
-                highest = std::max(highest, drop(front));
-                if (!can_matter(NR_AHEAD - 1, [&](int nr_more) {
-                    return front.sum - (nr_more + 1) + ahead_.from_complete(front.stones, front.open, nr_more + 1);
-                })) return;
-                // Every front is made here, so also the upside down version. That
-                // way the fronts of a job have the same rows at the bottom, and stay
-                // different from those of other jobs as long as possible
-                from_job.push_back(upside_down(pack(front)));
-            });
+            for (FirstRows const& top: jobs[i])
+                add_bottom_halves(top, nr_top_rows, all_bottoms, [&](Rows stones, Rows open, int sum) {
+                    if (!stones) return;
+                    Front const front{stones, open, false, sum};
+                    highest = std::max(highest, drop(front));
+                    // Every front is made here, so also the upside down version. That
+                    // way the fronts of a job have the same rows at the bottom, and stay
+                    // different from those of other jobs as long as possible
+                    from_job.push_back(upside_down(pack(front)));
+                });
             keep_lowest(from_job);
             if (!from_job.empty()) add_board_column(from_job, false);
             by_thread.insert(by_thread.end(), from_job.begin(), from_job.end());
