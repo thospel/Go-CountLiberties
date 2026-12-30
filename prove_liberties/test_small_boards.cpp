@@ -4,6 +4,8 @@
 #define NO_MAIN
 #include "prove_liberties.cpp"
 
+#include <set>
+
 // Bit x * height + y is the point in board column x and row y
 typedef uint32_t Board;
 
@@ -221,7 +223,98 @@ struct HalfBoardTest {
     }
 };
 
+// Going back must find every group with a waste within the budget that follows
+// lemma 2, and nothing that isn't a group. The highest budget below 2 * height is
+// used, since lemma 6 needs that. It gives more groups
+struct GoBackTest {
+    // The other groups that are the same after turning or upside down
+    static void add_with_symmetric(std::set<Stones>& groups, Prover<uint64_t> const& prover, Stones const& stones) {
+        Stones upside_down = stones;
+        for (Rows& rows: upside_down) rows = prover.upside_down_rows(rows);
+        groups.insert(stones);
+        groups.insert(upside_down);
+        groups.insert(Stones(stones.rbegin(), stones.rend()));
+        groups.insert(Stones(upside_down.rbegin(), upside_down.rend()));
+    }
+
+    static void run(int height, int width) {
+        Prover<uint64_t> prover(height, true, true, height - 3);
+        int const nr_points = height * width;
+        std::set<Stones> expected, found;
+        int lowest = INFINITE;
+        #pragma omp parallel for schedule(dynamic, 4096) reduction(min:lowest)
+        for (Board board = 1; board < 1U << nr_points; ++board) {
+            if (!follows_lemma_2(board, height, nr_points)) continue;
+            Column const column = count_column(board, nr_points, height);
+            int const waste = column.waste + prover.edge_cost(column);
+            // One stone is not a lean group
+            if (waste > prover.budget_ || !(board & (board - 1))) continue;
+            lowest = std::min(lowest, waste);
+            Stones stones;
+            for (int x = 0; x < width; ++x) stones.push_back(board >> x * height & prover.all_rows_);
+            #pragma omp critical
+            expected.insert(stones);
+        }
+
+        auto check_waste = [&](Stones const& stones, int waste) {
+            check(find_chains(stones, height).size() == 1, "more than one group", height, width, 0);
+            check(waste == 2 * nr_points + 2 - 3 * count_liberties(stones, height), "wrong waste", height, width, 0);
+            check(waste <= prover.budget_, "too much waste", height, width, 0);
+        };
+        Prover<uint64_t>::GoBack find_all(prover, prover.budget_, [&](Stones const& stones, int waste) {
+            check_waste(stones, waste);
+            add_with_symmetric(found, prover, stones);
+            return prover.budget_;
+        });
+        prover.go_back_from_all(find_all, width);
+        for (Stones const& stones: expected)
+            check(found.count(stones), "going back does not find a group", height, width, 0);
+
+        // Only look for something better after each group
+        int best = INFINITE;
+        Prover<uint64_t>::GoBack find_best(prover, prover.budget_, [&](Stones const& stones, int waste) {
+            check_waste(stones, waste);
+            check(waste < best, "the next group is not better", height, width, 0);
+            best = waste;
+            return waste - 3;
+        });
+        prover.go_back_from_all(find_best, width);
+        check(best == lowest, "going back does not find the best group", height, width, 0);
+        printf("Board %dx%d: going back finds all %zu groups (%zu found), lowest waste %d\n",
+               width, height, expected.size(), found.size(), lowest);
+    }
+
+    // On boards that are too big to try everything: groups can also be found by
+    // starting at any place where both parts waste little. Starting everywhere
+    // must find all of these
+    static void compare_starts(int height, int width, int added_budget) {
+        Prover<uint64_t> prover(height, true, true, added_budget);
+        std::set<Stones> found, found_by_cut;
+        std::set<Stones>* groups = &found;
+        Prover<uint64_t>::GoBack go_back(prover, prover.budget_, [&](Stones const& stones, int waste) {
+            check(find_chains(stones, height).size() == 1, "more than one group", height, width, 0);
+            check(waste == 2 * height * width + 2 - 3 * count_liberties(stones, height), "wrong waste", height, width, 0);
+            add_with_symmetric(*groups, prover, stones);
+            return prover.budget_;
+        });
+        prover.go_back_from_all(go_back, width);
+        groups = &found_by_cut;
+        for (int left_width = prover.half_width_; left_width + prover.half_width_ <= width; ++left_width)
+            go_back.search(prover.columns_until(left_width), prover.columns_until(width - left_width));
+        for (Stones const& stones: found_by_cut)
+            check(found.count(stones), "a group is only found by starting at one place", height, width, 0);
+        printf("Board %dx%d: %zu groups found, %zu of them by starting between two parts\n",
+               width, height, found.size(), found_by_cut.size());
+    }
+};
+
 int main() {
+    for (int width = 2; width <= 6; ++width) GoBackTest::run(4, width);
+    for (int width = 4; width <= 5; ++width) GoBackTest::run(5, width);
+    for (int width = 4; width <= 5; ++width) GoBackTest::run(6, width);
+    for (int width = 8; width <= 11; ++width) GoBackTest::compare_starts(9, width, 3);
+    for (int width = 10; width <= 13; ++width) GoBackTest::compare_starts(12, width, 3);
+    for (int width = 6; width <= 9; ++width) GoBackTest::compare_starts(6, width, 3);
     test_board_size(4, 4);
     test_board_size(4, 5);
     test_board_size(5, 4);
