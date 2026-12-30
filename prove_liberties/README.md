@@ -19,9 +19,21 @@ It needs g++ with OpenMP, nothing else. Perl and the rest of this repository are
 
 (4 cores of a 2.1 GHz Xeon.) Memory grows about 3.3 times for every next height.
 
+With `--solution` it also shows a group with as many liberties as the formula, on the square board. `--width` chooses another width, with the same lower limit as the proof:
+
+    ./prove_liberties --solution 27
+    ./prove_liberties --solution --width 28 30
+
+| board | proof and solution | memory |
+|---|---|---|
+| 27x27 | 0.5 s | 13 MB |
+| 30x30 | 2.5 s | 67 MB |
+| 33x33 | 6 s | 0.13 GB |
+| 36x36 | 56 s | 0.5 GB |
+| 39x39 | 3.6 minutes | 1.1 GB |
+
 What it does not do:
 
-- It does not show boards. Use `count_liberties --solution` for that.
 - Smaller widths are not covered. If the width is a multiple of 3 the board can be turned a quarter: height 27 and width 24 is covered by height 24. Boards like height 27 and width 20 belong to height 20.
 - For other heights use `count_liberties --count_chains <height>`. There the method below would work with a higher limit, but it is slower.
 
@@ -179,9 +191,36 @@ Let `c` be the last number of board columns with `a(c) <= D`, and `c'` the same 
 
 **Every width.** The sets `M(c)` repeat from some `c` on. So there are only a few different searches, and each width is covered by some of them.
 
+## 7. Going back
+
+The search only has columns, not boards. And something it finds may be several groups that are counted as one (see lemma 3). `--solution` finds real groups in these steps:
+
+1. It does the proof.
+2. If nothing beats the formula, it searches again with a budget of `h+2`, the waste of the formula. This time it keeps all sets of columns. It goes back through these to find one group with at most that waste, which then has exactly as many liberties as the formula.
+3. If something does beat the formula it goes back in the same way with the budget `h-1`. It tries everything, for one width after the other, until it finds a width with a real group. It shows the best one of that width: the formula is wrong. If there is no such group on any of these widths, no group beats the formula up to the widest of them. Nothing is proven for wider boards then.
+
+**One step.** Take the stones of some adjacent board columns as known. At the right of them is the edge of the board, or a turned right part Y of which only the column is known. The next board column at the left is found by trying every column X in the set for the board columns that are left. Lemma 5 gives the waste of the complete group, if it is one group: `w(X)`, the waste of the known stones and `w(Y)`, and the costs where they meet. The loops in this follow from the number of stones and connections. If the sum is within the budget, the stones in the front of X are a possible next board column. Then the step is repeated with one more known board column.
+
+After the left edge is reached the board is turned by 180 degrees. The complete left part is then known, with its real chains, and Y is replaced by real board columns in the same way.
+
+A step does not use which column led to which other one. It is also not necessary that `w(X)` is the waste of the real part: that can be higher than the stored waste, because only the lowest one of equal columns is stored.
+
+**Less to try.** Since the stones are known it is also known which ones are connected. This excludes much:
+
+- Contacts directly below each other are always between the same two chains. So connecting `k` chains to `k'` others needs at least `k+k'-1` separate series of contacts.
+- A chain that can't be reached anymore from the left or from Y must be the only one.
+- Two known parts can be completed in the same ways if they have the same front with the same connections, and what matters for Y is the same too. If one can't be completed, neither can the other one with at least as much waste.
+
+**Lemma 8.** Take a lean group with a waste within the budget, on a board of width `n >= 2m`. Going back from everything that section 6 combines for that width finds the group, or the same group turned by 180 degrees or upside down.
+
+*Proof.* By the theorem the group or its turned version has columns in the sets of a narrow or a wide right side. In both cases this is not only true for the last set, but for every set before it: the waste of the first `c` board columns never decreases (lemma 4), and looking ahead does not drop them (lemma 7). Suppose that the known board columns are those of the group. The set for the board columns at the left of them has a column with the stones, open points and number of chains of the real left part, and with at most its waste. So the sum for that column is at most the waste of the group, which is within the budget. None of the exclusions above is true for a real group. So the next board column of the group is one of those that are tried. The same is true after turning the board. Of a column and its upside down version both are tried, except for the first Y. That gives the group or its upside down version. ∎
+
+What is shown is not based on this proof. Before a board is shown the program checks from only the stones that they are one group, counts its liberties, and compares these with the waste.
+
 # Testing
 
-`make test` does two things:
+`make test` runs some heights normally and with `--solution`, and does two other things:
 
 - `prove_liberties --equal` uses a budget of `h+2`, the waste of the formula, and looks for exactly that waste. It must find it for every width. So the limits and looking ahead do not lose the best groups.
 - `test_small_boards` takes all groups on some small boards that have the property of lemma 2. It follows each of them point by point through the rules of the program, and compares with loops, edges and liberties counted directly from the stones. It cuts each group after every board column and checks lemma 5 and 6. It checks that looking ahead never drops the group if the allowed waste is exactly what the group needs, for every part of the board and with 1 to 4 strips. At heights 6 to 21 it checks that looking ahead does not change the columns after half a board (except for finished groups, see lemma 6), compared with only dropping columns with too much waste. And it runs one height with columns of 128 bits, which are normally only used above height 27.
+  For going back it uses a higher budget than the program does, but still below `2h` because of lemma 6. That way there are more groups. On small boards going back must find all groups with lemma 2 and at most that waste, compared with trying every board. At heights 6, 9 and 12 groups are also found by starting between a left and a right part, without a board column between them, for each place where both waste little. Each of these must also be found by going back in the normal way.
