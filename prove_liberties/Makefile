@@ -2,16 +2,21 @@ CXXFLAGS = -std=c++14 -O3 -march=native -fopenmp -Wall -Wextra
 
 all: prove_liberties
 
-prove_liberties: prove_liberties.cpp
+HEADERS = board_rules.hpp contact_look_ahead.hpp covered_columns.hpp look_ahead.hpp \
+	lowest_sum.hpp most_drop.hpp packed_columns.hpp part_matcher.hpp relative_prover.hpp
+
+prove_liberties: prove_liberties.cpp $(HEADERS)
 	$(CXX) $(CXXFLAGS) -o $@ $<
 
-test_small_boards: test_small_boards.cpp prove_liberties.cpp
+test_small_boards: test_small_boards.cpp prove_liberties.cpp $(HEADERS)
 	$(CXX) $(CXXFLAGS) -o $@ $<
 
 test: prove_liberties test_small_boards
 	./test_small_boards
 	./prove_liberties --quiet 6 9 12 15 18 21
+	./prove_liberties --quiet 7 8 10 11 13 14 16 17
 	./prove_liberties --quiet --equal 6 9 12 15 18 21
+	./prove_liberties --quiet --equal 7 8 10 11 13 14
 	./prove_liberties --quiet --solution 18
 	./prove_liberties --quiet --solution --width 22 24
 

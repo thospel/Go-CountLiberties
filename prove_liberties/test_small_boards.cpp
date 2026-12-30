@@ -93,14 +93,13 @@ static Column count_column(Board board, int nr_known, int height) {
 
 // Follow the group with the rules of the program. Gives the column after every
 // number of points
-template <class Tested>
-static std::vector<Column> follow(Tested const& prover, Board board, int height, int width) {
+static std::vector<Column> follow(Board board, int height, int width) {
     std::vector<Column> followed(1, Column{0, 0, 0, false, 0});
     for (int point = 0; point < height * width; ++point) {
         Column const column = followed.back();
         Column const expected = count_column(board, point + 1, height);
         bool is_found = false;
-        prover.add_point(column, point % height, point < height, [&](Column const& result) {
+        add_point(height, column, point % height, point < height, [&](Column const& result) {
             if (result.stones    == expected.stones &&
                 result.open      == expected.open &&
                 result.nr_chains == expected.nr_chains &&
@@ -182,8 +181,8 @@ static void test_board_size(int height, int width) {
             else nr_liberties += count_touching(board, point, height, nr_points) > 0;
         int const waste = 2 * nr_points + 2 - 3 * nr_liberties;
 
-        auto left  = follow(prover, board,  height, width);
-        auto right = follow(prover, turned, height, width);
+        auto left  = follow(board,  height, width);
+        auto right = follow(turned, height, width);
         if (static_cast<int>(left.size()) <= nr_points || static_cast<int>(right.size()) <= nr_points) continue;
         check(left.back().waste + prover.edge_cost(left.back()) == waste, "wrong waste at the edge", height, width, board);
         for (int x = 1; x < width; ++x) {
@@ -230,7 +229,7 @@ struct GoBackTest {
     // The other groups that are the same after turning or upside down
     static void add_with_symmetric(std::set<Stones>& groups, Prover<uint64_t> const& prover, Stones const& stones) {
         Stones upside_down = stones;
-        for (Rows& rows: upside_down) rows = prover.upside_down_rows(rows);
+        for (Rows& rows: upside_down) rows = upside_down_rows(rows, prover.height_);
         groups.insert(stones);
         groups.insert(upside_down);
         groups.insert(Stones(stones.rbegin(), stones.rend()));
@@ -308,6 +307,238 @@ struct GoBackTest {
     }
 };
 
+/* ========================================================================= */
+
+// Checks the lemmas for heights that are not a multiple of 3 with all groups on
+// small boards that follow lemma 2 and beat the formula or equal it, and that the
+// lists of the program have a column that is good for each of them
+struct RelativeProverTest {
+    typedef RelativeProver<uint64_t> Tested;
+
+    // The first points of a group, counted directly from the stones
+    struct RealPart {
+        // With relative waste
+        Column column;
+        // Each chain has the rows of its stones in the front
+        std::vector<Rows> chains;
+        int sum() const { return column.waste + column.nr_chains; }
+        int nr_runs() const { return count_runs(column.stones); }
+    };
+    // nr_complete board columns, and nr_rows of the next one
+    static RealPart count_part(Stones const& stones, int height, int nr_complete, int nr_rows) {
+        Rows const all_rows = (static_cast<Rows>(1) << height) - 1, known_rows = (static_cast<Rows>(1) << nr_rows) - 1;
+        Stones known(stones.begin(), stones.begin() + nr_complete);
+        if (nr_rows) known.push_back(stones[nr_complete] & known_rows);
+        int const width = known.size();
+        auto front = [&](Stones const& rows) {
+            if (!nr_rows) return rows.back();
+            return (rows.back() & known_rows) | (width > 1 ? rows[width-2] & ~known_rows : 0);
+        };
+        RealPart part{Column{front(known), 0, 0, false, -nr_complete}, {}};
+        int nr_stones = 0, nr_contacts = 0;
+        for (int x = 0; x < width; ++x) {
+            Rows const is_known = nr_rows && x == width - 1 ? known_rows : all_rows;
+            Rows const here = known[x], left = x ? known[x-1] : 0, right = x + 1 < width ? known[x+1] : 0;
+            nr_stones += count_rows(here);
+            nr_contacts += count_rows(here & here >> 1) + count_rows(here & left);
+            part.column.waste += (here & 1) + (here >> (height - 1) & 1) + (x ? 0 : count_rows(here));
+            Rows const is_front = x == width - 1 ? is_known : x == width - 2 && nr_rows ? all_rows & ~known_rows : 0;
+            for (int row = 0; row < height; ++row) {
+                Rows const point = static_cast<Rows>(1) << row;
+                if (!(is_known & point) || here & point) continue;
+                int const nr_touching = ((here << 1 & point) != 0) + ((here >> 1 & point) != 0) +
+                    ((left & point) != 0) + ((right & point) != 0);
+                if (nr_touching)           part.column.waste += nr_touching - 1;
+                else if (is_front & point) part.column.open |= point;
+                else                       part.column.waste += 2;
+            }
+        }
+        for (Stones const& chain: find_chains(known, height)) part.chains.push_back(front(chain));
+        part.column.nr_chains = part.chains.size();
+        part.column.waste += 2 * (nr_contacts - (nr_stones - part.column.nr_chains));
+        if (nr_rows && nr_complete && nr_rows < height)
+            part.column.is_joined = (known.back() >> (nr_rows - 1) & 1) && (known[width-2] >> (nr_rows - 1) & 3) == 3;
+        return part;
+    }
+
+    // Can the column do everything the real part can? After a complete board column
+    static bool is_good(Column const& column, RealPart const& real, int height) {
+        Column const& other = real.column;
+        Rows const edge_rows = 1 | static_cast<Rows>(1) << (height - 1);
+        if (!column.nr_chains != !other.nr_chains || other.stones & ~column.stones || column.waste > other.waste ||
+            (column.stones ^ other.stones) & edge_rows || (column.open ^ other.open) & edge_rows) return false;
+        // 3 times the number of liberties, plus a constant
+        auto liberties = [](Column const& c) {
+            return 2 * c.nr_chains - count_rows(c.stones) - 2 * count_rows(c.open) - c.waste;
+        };
+        if (liberties(column) - liberties(other) < 3 * count_rows(other.open & ~column.open)) return false;
+        // The sets of chains that are left if chains in the same series are joined
+        std::vector<Rows> sets = real.chains;
+        for (Rows to_do = column.stones; to_do;) {
+            Rows const rest = to_do & (to_do + (to_do & -to_do)), run = to_do & ~rest;
+            Rows joined = 0;
+            std::vector<Rows> others;
+            for (Rows set: sets) if (set & run) joined |= set; else others.push_back(set);
+            if (joined) others.push_back(joined);
+            sets.swap(others);
+            to_do = rest;
+        }
+        return column.nr_chains <= static_cast<int>(sets.size());
+    }
+    static bool has_good(std::vector<Column> const& columns, RealPart const& real, int height) {
+        return std::any_of(columns.begin(), columns.end(), [&](Column const& column) {
+            Column turned = column;
+            turned.stones = upside_down_rows(column.stones, height);
+            turned.open   = upside_down_rows(column.open,   height);
+            return is_good(column, real, height) || is_good(turned, real, height);
+        });
+    }
+
+    static bool follows_lemma_2(Stones const& stones, int height) {
+        int const width = stones.size();
+        for (int x = 0; x < width; ++x) {
+            if (!stones[x]) return false;
+            for (int row: { 0, height - 1 }) {
+                if (!is_stone(stones, x, row)) continue;
+                int const inwards = row ? row - 1 : 1;
+                if (!is_stone(stones, x, inwards) || x == 0 || x == width - 1) return false;
+                for (int side: { x - 1, x + 1 }) {
+                    int const other_side = 2 * side - x;
+                    if (is_stone(stones, side, row) || is_stone(stones, side, inwards) ||
+                        (other_side >= 0 && other_side < width && is_stone(stones, other_side, row))) return false;
+                }
+            }
+        }
+        return true;
+    }
+    // All groups with at most this relative waste. Uses only that waste never goes
+    // down, and that a chain without a stone in the front can't be connected anymore
+    static void find_groups(Stones const& stones, int height, int width, int most_waste, std::vector<Stones>& groups) {
+        if (!stones.empty()) {
+            RealPart const part = count_part(stones, height, stones.size(), 0);
+            if (part.column.waste + static_cast<int>(stones.size()) > most_waste + width) return;
+            if (part.chains.size() > 1 && std::count(part.chains.begin(), part.chains.end(), Rows{0})) return;
+            if (static_cast<int>(stones.size()) == width) {
+                int const at_edge = count_rows(part.column.stones) + 2 * count_rows(part.column.open);
+                if (part.chains.size() == 1 && part.column.waste + at_edge <= most_waste && follows_lemma_2(stones, height))
+                    groups.push_back(stones);
+                return;
+            }
+        }
+        #pragma omp parallel for schedule(dynamic, 1) if(stones.empty())
+        for (Rows next = 1; next < static_cast<Rows>(1) << height; ++next) {
+            Stones longer = stones;
+            longer.push_back(next);
+            std::vector<Stones> found;
+            find_groups(longer, height, width, most_waste, found);
+            #pragma omp critical (find_groups)
+            groups.insert(groups.end(), found.begin(), found.end());
+        }
+    }
+
+    static std::vector<Column> unpack(Tested const& prover, std::vector<uint64_t> const& packed_columns) {
+        std::vector<Column> columns;
+        for (uint64_t packed: packed_columns) columns.push_back(prover.format_.unpack(packed));
+        return columns;
+    }
+
+    static void run(int height, int first_width, int last_width) {
+        Tested prover(height, true, true, "");
+        prover.make_left_parts();
+        prover.make_right_parts();
+        std::vector<std::vector<Column>> left_lists, right_lists;
+        for (auto const& list: prover.left_parts_)  left_lists.push_back(unpack(prover, list.read_all()));
+        for (auto const& list: prover.right_parts_) right_lists.push_back(unpack(prover, list.read_all()));
+        // With fewer board columns nothing is joined
+        int const first_joined = (height + 1) / 2;
+        long nr_groups = 0, nr_with_right_part = 0;
+        for (int width = first_width; width <= last_width; ++width) {
+            // The result of joining for each number of board columns at the left
+            std::vector<std::vector<Column>> joined(width + 1);
+            for (int left_width = first_joined; left_width <= width; ++left_width) {
+                std::map<int, int> right{{ prover.right_index(width - left_width), prover.budget(width) }};
+                auto const right_parts = prover.gather_right_parts(right);
+                ContactLookAhead look_ahead(prover.format_, Tested::NR_AHEAD, Tested::NR_STRIPS, prover.budget_,
+                                            prover.group_right_parts(right_parts));
+                if (!look_ahead.has_groups()) continue;
+                Tested::JoiningFilter first_filter(prover, look_ahead, 1), last_filter(prover, look_ahead, 0);
+                auto const between = prover.add_board_column
+                    (prover.left_parts_[prover.left_index(left_width - Tested::NR_AHEAD)], false, first_filter);
+                joined[left_width] = unpack(prover, prover.add_board_column(between, false, last_filter).read_all());
+            }
+
+            std::vector<Stones> groups;
+            find_groups(Stones(), height, width, prover.budget(width), groups);
+            #pragma omp parallel for schedule(dynamic, 8) reduction(+:nr_groups, nr_with_right_part)
+            for (size_t i = 0; i < groups.size(); ++i) {
+                Stones const& stones = groups[i];
+                Stones turned(stones.rbegin(), stones.rend());
+                for (Rows& rows: turned) rows = upside_down_rows(rows, height);
+                // Index is the number of board columns
+                std::vector<RealPart> left(1, RealPart{Column{0, 0, 0, false, 0}, {}}), right = left;
+                for (int x = 1; x <= width; ++x) {
+                    left.push_back(count_part(stones, height, x, 0));
+                    right.push_back(count_part(turned, height, x, 0));
+                }
+                RealPart const& all = left.back();
+                int const waste = all.column.waste + count_rows(all.column.stones) + 2 * count_rows(all.column.open);
+                auto expect = [&](bool is_right, char const* what) { check(is_right, what, height, width, 0); };
+                expect(waste + width == 2 * height * width + 2 - 3 * count_liberties(stones, height), "wrong relative waste");
+
+                for (int a = 1; a < width; ++a)
+                    for (int b = a + 1; b < width; ++b)
+                        expect(left[b].nr_runs() + left[a].sum() - left[b].sum() <= prover.most_drop_ + 1, "lemma 10");
+                for (int x = 1; x < width; ++x) {
+                    int const cost = waste - left[x].column.waste - right[width-x].column.waste;
+                    expect(left[x].column.nr_chains + right[width-x].column.nr_chains - cost <=
+                           std::min(left[x].nr_runs(), right[width-x].nr_runs()) + 1, "lemma 11");
+                }
+                for (int point = 0; point < width * height; ++point) {
+                    int const x = point / height, row = point % height;
+                    bool const is_last_row = row + 1 == height;
+                    // After the last row this board column is counted as complete
+                    RealPart const newest = is_last_row ? left[x+1] : count_part(stones, height, x, row + 1);
+                    int const sum = newest.sum() + is_last_row;
+                    for (int nr_more = 0; nr_more < Tested::NR_AHEAD && x + nr_more + 1 < width; ++nr_more) {
+                        RealPart const& later = left[x + nr_more + 1];
+                        Column const& column = newest.column;
+                        auto lowest = [&](LowestSum const& ahead) {
+                            return sum - (nr_more + 1) + ahead.until_end(column.stones, column.open, column.is_joined, row, nr_more);
+                        };
+                        expect(lowest(prover.ahead_) <= later.sum(), "looking ahead with the sum");
+                        expect(lowest(prover.ahead_minus_runs_) <= later.sum() - later.nr_runs(), "looking ahead with the sum minus series");
+                    }
+                }
+
+                // The first number of board columns above the limit
+                auto first_above = [&](std::vector<RealPart> const& parts) {
+                    int x = 1;
+                    while (x < width && parts[x].sum() - std::max(0, parts[x].nr_runs() - prover.many_runs_) <= prover.limit_) ++x;
+                    return x;
+                };
+                int left_width = first_above(left), right_width = first_above(right);
+                expect(left_width == width || right_width == width || left_width + right_width > width, "lemma 12");
+                if (left_width < right_width) {
+                    left.swap(right);
+                    left_width = right_width;
+                }
+                ++nr_groups;
+                if (left_width < first_joined) continue;
+                right_width = width - left_width;
+                nr_with_right_part += right_width > 0;
+                for (int x = 1; x <= left_width - Tested::NR_AHEAD; ++x)
+                    if (!left_lists[prover.left_index(x)].empty())
+                        expect(has_good(left_lists[prover.left_index(x)], left[x], height), "no good left part");
+                if (right_width > 0)
+                    expect(has_good(right_lists[prover.right_index(right_width)], right[right_width], height), "no good right part");
+                expect(has_good(joined[left_width], left[left_width], height), "no good column after joining");
+            }
+        }
+        printf("Height %d, widths %d to %d: %ld groups for the lemmas of other heights, %ld with a right part\n",
+               height, first_width, last_width, nr_groups, nr_with_right_part);
+    }
+};
+
 int main() {
     for (int width = 2; width <= 6; ++width) GoBackTest::run(4, width);
     for (int width = 4; width <= 5; ++width) GoBackTest::run(5, width);
@@ -323,8 +554,12 @@ int main() {
     test_board_size(4, 6);
     test_board_size(6, 4);
     for (int height: { 6, 9, 12, 15, 18, 21 }) HalfBoardTest::run(height);
+    RelativeProverTest::run(5, 3, 10);
+    RelativeProverTest::run(7, 3, 6);
+    RelativeProverTest::run(8, 3, 5);
     // Normally only used for higher boards
     check(Prover<unsigned __int128>(18, false, true).run(), "not proven with 128 bits", 18, 0, 0);
+    check(RelativeProver<unsigned __int128>(14, false, true, "").run(), "not proven with 128 bits", 14, 0, 0);
     printf(nr_errors ? "%ld ERRORS\n" : "No errors\n", nr_errors);
     return nr_errors != 0;
 }
