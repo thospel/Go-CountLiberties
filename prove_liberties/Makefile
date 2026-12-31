@@ -28,7 +28,16 @@ check_proofs: check_lowest_change check_lowest_waste check_lowest_waste_multiple
 	./check_lowest_waste
 	./check_lowest_waste_multiples_of_3
 
-test: prove_liberties test_small_boards check_proofs
+check_proof_small_boards: check_proof_small_boards.cpp
+	$(CXX) $(CXXFLAGS) -o $@ $<
+
+# The single proof for all sizes in PROOF.md
+check_single_proof: check_proof_small_boards
+	python3 check_proof.py
+	./check_proof_small_boards
+	python3 check_proof_combs.py
+
+test: prove_liberties test_small_boards check_proofs check_single_proof
 	./test_small_boards
 	./prove_liberties --quiet 6 9 12 15 18 21
 	./prove_liberties --quiet 7 8 10 11 13 14 16 17
@@ -42,6 +51,6 @@ test: prove_liberties test_small_boards check_proofs
 
 clean:
 	rm -f prove_liberties test_small_boards check_lowest_change check_lowest_waste \
-	check_lowest_waste_multiples_of_3
+	check_lowest_waste_multiples_of_3 check_proof_small_boards
 
-.PHONY: all check_proofs test clean
+.PHONY: all check_proofs check_single_proof test clean
