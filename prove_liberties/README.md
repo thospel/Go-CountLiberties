@@ -6,6 +6,16 @@ This program proves, for one board height, that no group on any board of that he
     ./prove_liberties 18
     make test
 
+There are also proofs for all heights at once. They need no search, only a small table that is checked in less than a second:
+
+| sides, at least 4 | proof |
+|---|---|
+| no side is a multiple of 3 | [section 9](#9-all-boards-with-no-side-that-is-a-multiple-of-3), checked by `check_lowest_waste` |
+| one side is a multiple of 3 (and at least 6) | [lemma 19](#all-boards-with-one-side-that-is-a-multiple-of-3), checked by `check_lowest_change` |
+| both sides are multiples of 3 | only the search, for one height at a time |
+
+**Nobody except the author has reviewed these 2 proofs yet.** For the heights where the search has been done it is an independent check of them.
+
 It needs g++ with OpenMP, nothing else. Perl and the rest of this repository are not used. `./prove_liberties --help` shows the options.
 
 Heights that are a multiple of 3:
@@ -82,7 +92,7 @@ That a group with as many liberties as the formula exists is shown by the patter
 
 # The proof
 
-Sections 1 to 7 are about heights that are a multiple of 3. Section 8 is about other heights. It uses the definitions and most of the lemmas of sections 1 to 5.
+Sections 1 to 7 are about heights that are a multiple of 3. Section 8 is about other heights. It uses the definitions and most of the lemmas of sections 1 to 5. Section 9 is a proof without a search for all boards with no side that is a multiple of 3. It can be read after section 3.
 
 `h` is the height. Up to section 7 it is a multiple of 3 and at least 6. Let `m = (h-1)/2` rounded down. `n` is the width, `n >= 2m`. That is `n >= h-1` if `h` is odd and `n >= h-2` if `h` is even. Positions are (board column, row). Row 0 is the top row.
 
@@ -514,7 +524,7 @@ It remains to show that `p(f) + V(F) >= 1`. If `f = 1` everything at the left of
 
 *If f = l*: the group is one series of `s` stones. It has at most `2s` liberties at the left and right, and 2, 1 or 0 above and below it, for `s <= h-2`, `s = h-1` and `s = h`. So it has at most `2h` liberties, and `n(2h-1)/3 >= 2(2h-1) > 2h`. ∎
 
-This only works because the formula wastes so little on these boards. If neither side is a multiple of 3 the waste of the formula is about `n + h`, and a search is needed.
+This only works because the formula wastes so little on these boards. If neither side is a multiple of 3 the waste of the formula is about `n + h`. [Section 9](#9-all-boards-with-no-side-that-is-a-multiple-of-3) has a proof for those boards.
 
 ### Showing a group
 
@@ -538,12 +548,74 @@ This changes nothing in what is proven:
 - With `--less_memory` the groups of right parts are used in portions of 95. For each portion the last board column is added again to the complete list, looking ahead only to the groups in that portion, and the result is only matched with these. Every right part is in one portion, so every combination is still tried. The tables for looking ahead then stay small. The groups are also finer (the number of stones in a strip is not divided by 2), and lists are divided into smaller parts.
 - Lists are stored as the differences between sorted columns, and long ones are in files.
 
+## 9. All boards with no side that is a multiple of 3
+
+This is a proof for all these boards at once. It needs no search, and of the other sections it only uses the words and rules of section 1 and 3 and lemma 1. It has not been reviewed yet.
+
+It covers every height `h >= 4` and width `n >= 4` that are both not a multiple of 3. It says nothing about boards with a side that is a multiple of 3.
+
+The waste of the formula on these boards is `n + h`, or `n + h - 1` if `h` and `n` are both 1 more than a multiple of 3. (Fill in the formula in lemma 1.)
+
+**The simple cost.** Take any group. Look at one board column, with the old front F at its left and the new front G. For the first board column there is no F, only the edge. Count for its points
+
+- 2 times the waste, by the table in section 3, but without the waste for loops;
+- +2 for every stone that starts a chain, so with no stone at its left and above it;
+- for a stone with stones at its left and above: +4 if that completes a solid square of 2 by 2 stones, otherwise -2;
+
+and then subtract 2 for the complete board column. The last rule is as if such a stone always joins 2 chains, except if it certainly makes a loop. So the simple cost only depends on stones that are close to each other. A real loop is a waste of 2, so +4, and a real join is -2. Let `S(c)` be 2 times the waste of the first `c` board columns, plus 2 times their number of chains, minus `2c`. Then **the simple cost of a board column is never more than the change of `S`**.
+
+**The table.** `lowest_waste.txt` has a number for each combination of
+
+- the height modulo 3 and the number of board columns `c` modulo 3;
+- the row. Rows 1 to 5 have their own numbers, and below that every row has the numbers of the row 3 higher;
+- the last 3 points of the front, those in this row and the 2 rows above it. (Rows 1 and 2 have fewer.)
+
+There are also numbers for the last 3 points of the complete front. `T(c, F)` is the sum of the numbers for all rows of front F, plus the one for the complete front.
+
+**Lemma 20.** For every height `h >= 4` that is not a multiple of 3, all `c >= 1` and all fronts F and G:
+
+1. `T(1, G)` is at most the simple cost of a first board column with front G;
+2. `T(c+1, G) <= T(c, F) +` the simple cost of a board column between F and G.
+
+So `S(c) >= T(c, front)` for the first `c` board columns of any group.
+
+3. If the width `n` is not a multiple of 3 and F is the last front, with `s` stones and `u` open points, then `T(n, F) - 2 + 2s + 4u` is at least `2h`, or `2h - 2` if `h` and `n` are both 1 more than a multiple of 3.
+
+*Proof.* `check_lowest_waste` checks 1, 2 and 3 for all heights together, with whole numbers only. For 1 and 2 it goes through the rows of a board column. The difference between the 2 sides is a sum over the rows. What a row adds depends only on
+
+- which numbers of the table the row uses, and if it is the last row. That is possible from row 4 on, if the row has the same remainder modulo 3 as the height;
+- the last 3 points of F up to this row, and the last 3 points of G up to the row above it. (A stone changes an open point above it to a liberty. So the number of the table for a point of G is only used one row later.);
+- if the new point would complete a solid square.
+
+These are 1822 situations for each remainder of the height, in 4 board columns: the first one and one for each remainder of `c`. For each situation the program calculates the lowest difference of all series of rows that lead to it, with the shortest path method: go on until nothing gets lower. If a sum could go down forever that would never stop, and the program reports an error. After the last row the lowest difference must be at least 0. The rows can be repeated any number of times, so this covers every height from 4 with that remainder. For 3 it does the same with only the front F.
+
+The conclusion about `S` follows by adding 1 and 2 for all board columns, since the simple cost is never more than the change of `S`. ∎
+
+**Theorem.** If `h >= 4` and `n >= 4` are both not a multiple of 3, no group on a board of height `h` and width `n` has more liberties than the formula.
+
+*Proof.* Take a group on this board, with the last front F. By the same rules as in lemma 5, at the right edge every stone of F wastes 1 more and every open point 2. The group has 1 chain. So 2 times its waste is `S(n) + 2n - 2 + 2s + 4u`. By lemma 20 this is at least `2n + 2h`, or `2n + 2h - 2` if `h` and `n` are both 1 more than a multiple of 3. That is 2 times the waste of the formula. By lemma 1 a group with more liberties has less waste. ∎
+
+It does not matter how the table was found. (1, 2 and 3 are a set of linear inequalities for the numbers in the table and for the lowest sums in each situation. These were solved with linear programming, and the solution happens to have whole numbers. With only the last 2 points of a front there is no solution.)
+
+**Boards with 2 sides that are multiples of 3.** There such a table is not possible, because the simple cost is too low. These are 2 groups with 24 liberties together:
+
+    ......
+    XXXXXX
+    ......
+    ......
+    XXXXXX
+    ......
+
+With the simple cost one chain more is the same as one liberty less, so this counts as 1 group with 23 liberties. The formula gives 22. A proof for these boards has to use that the stones are really connected, which can't be seen from a few rows.
+
 # Testing
 
-`make test` runs `check_lowest_change` (see lemma 10 and 19), some heights normally and some with `--solution` (the program compares each board it shows with the waste that was found), and does two other things:
+`make test` runs `check_lowest_change` (see lemma 10 and 19) and `check_lowest_waste` (see lemma 20), some heights normally and some with `--solution` (the program compares each board it shows with the waste that was found), and does two other things:
 
 - `prove_liberties --equal` uses the waste of the formula as the budget (`h+2` for a multiple of 3, `n + B(n) + 3` for other heights), and looks for exactly that waste. It must find it for every width. For other heights this is done for widths with each of the 3 possible remainders after division by 3, and also in the separate search for widths that are a multiple of 3. So the limits and looking ahead do not lose the best groups.
 - `test_small_boards` takes all groups on some small boards that have the property of lemma 2. It follows each of them point by point through the rules of the program, and compares with loops, edges and liberties counted directly from the stones. It cuts each group after every board column and checks lemma 5 and 6. It checks that looking ahead never drops the group if the allowed waste is exactly what the group needs, for every part of the board and with 1 to 4 strips. At heights 6 to 21 it checks that looking ahead does not change the columns after half a board (except for finished groups, see lemma 6), compared with only dropping columns with too much waste. And it runs one height with columns of 128 bits, which are normally only used above height 27.
   For going back it uses a higher budget than the program does, but still below `2h` because of lemma 6. That way there are more groups. On small boards going back must find all groups with lemma 2 and at most that waste, compared with trying every board. At heights 6, 9 and 12 groups are also found by starting between a left and a right part, without a board column between them, for each place where both waste little. Each of these must also be found by going back in the normal way.
 
 For heights that are not a multiple of 3 `test_small_boards` also does the search at heights 5, 7 and 8 with a budget that is 3 higher. It takes all groups on some small boards that have the property of lemma 2 and are within that budget, on widths from 3 up. This includes some groups on the board of height 7 and width 8 for which lemma 12 is not true if the limit is 1 lower. Lemma 10, 11, 12 and 19 and looking ahead with the sum are checked for each of these with numbers that are counted from the stones. And for each of these the lists of left parts and of right parts, and the list after adding the 2 board columns for joining, must have a column that is good for the group. The same is done for the search for widths that are a multiple of 3, at heights 4, 5 and 7. Few groups are within that budget, so this is a small test.
+
+Lemma 20 is also checked by `test_small_boards`, for the groups in the paragraph above and for every way to put stones on boards of 4x4, 4x5, 5x4 and 7x3, after each board column. Waste and chains are counted from the stones. It also checks directly that no group on the first 3 of these has less waste than the formula.
