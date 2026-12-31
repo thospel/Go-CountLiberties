@@ -6,6 +6,11 @@ This program proves, for one board height, that no group on any board of that he
     ./prove_liberties 18
     make test
 
+With `--count` it finds the highest number of liberties without using the formula, counts the groups that have as many, and can show one of them. See [Counting the best groups](#counting-the-best-groups).
+
+    ./prove_liberties --count 19
+    ./prove_liberties --count --cover --solution --width 20 19
+
 **[PROOF.md](PROOF.md) is a single proof of the formula for every board**, that can be read on its own. It also shows that the formula is reached. It needs no tables and no program. `make check_single_proof` looks for mistakes in it on small boards and on random groups. The proof has been checked independently and no mistakes were found. The directory [lean](../lean/README.md) has the same proof in Lean 4, where a computer checks every step.
 
 This file also has 3 proofs for all sizes at once. Together they cover every board with both sides at least 4. They need no search, only 3 small tables that are checked in less than a second:
@@ -97,6 +102,101 @@ What the search does not do:
 - The search does not cover boards with a side of less than 6, except 4x6 and 5x6. The proofs for all sizes at once cover all boards with sides of 4 and 5.
 
 That a group with as many liberties as the formula exists is shown by the patterns in the main README. So together with this proof the formula is exact.
+
+# Counting the best groups
+
+The option `--count` uses a search for heights from 1 to 24. This search knows which stones are connected, so everything it finds is a real group.
+
+For width 1, 2, 3 and so on it gives the highest number of liberties and the number of groups that have as many. Groups that are the same after turning or mirroring the board are counted separately. It continues until it has done the square board and has found a rule for the number of liberties on every wider board. It does not assume that the formula is right. So if the numbers of liberties are those of the formula, that is a proof of the formula for this height and every width.
+
+It can be combined with
+
+- `--width` to stop after that width;
+- `--solution` to also show a random one of the best groups, on the square board or with the width of `--width`. Each of them has the same chance;
+- `--cover` to only use groups that *cover* the board: every empty point is a liberty.
+
+For example:
+
+    $ ./prove_liberties --count 7
+    git revision e682637e5dd2ddad949c7ee4a7d25d301bdafe02, parent efd901aa5033891bdea0c55db684cf6846387cd7
+    Height =  7, 7x7 will be in [29, 33], 4 threads
+     width  1:   2,                   15 groups (   0.0 s,        45 columns,     4396 KiB)
+     width  2:   7,                   18 groups (   0.0 s,        21 columns,     4396 KiB)
+     width  3:  14,                    1 group  (   0.0 s,         1 columns,     4396 KiB)
+     width  4:  16,                  126 groups (   0.0 s,        90 columns,     4396 KiB)
+     width  5:  20,                 1437 groups (   0.0 s,        52 columns,     4396 KiB)
+     width  6:  26,                   23 groups (   0.0 s,        92 columns,     4396 KiB)
+     width  7:  29,                 2496 groups (   0.0 s,        75 columns,     4396 KiB)
+     width  8:  33,                22504 groups (   0.0 s,        56 columns,     4396 KiB)
+     width  9:  39,                   18 groups (   0.0 s,        92 columns,     4396 KiB)
+      General rule for width >= 4: 16 [+4 +6 +3] (4 * 0.0s user, 0.0s real)
+
+The lines have the same meaning as [those of `count_liberties`](../README.md#output), but the *revision* is only a hash of the sources of this program. The general rule is about the number of liberties. There is no such simple rule for the number of groups.
+
+These are the numbers for square boards:
+
+| board | liberties | best groups | of these cover the board | time | memory |
+|---|---|---|---|---|---|
+| 4x4 | 9 | 36 | 16 | 0.0 s | 4 MB |
+| 5x5 | 14 | 346 | 126 | 0.0 s | 4 MB |
+| 6x6 | 22 | 44 | 24 | 0.0 s | 4 MB |
+| 7x7 | 29 | 2,496 | 800 | 0.0 s | 4 MB |
+| 8x8 | 38 | 55,152 | 16,288 | 0.0 s | 4 MB |
+| 9x9 | 51 | 36 | 16 | 0.0 s | 4 MB |
+| 10x10 | 61 | 334,464 | 87,216 | 0.0 s | 5 MB |
+| 11x11 | 74 | 14,394,216 | 3,554,000 | 0.1 s | 6 MB |
+| 12x12 | 92 | 36 | 16 | 0.1 s | 7 MB |
+| 13x13 | 105 | 61,506,408 | 13,400,336 | 0.1 s | 11 MB |
+| 14x14 | 122 | 4,201,725,752 | 882,342,944 | 0.3 s | 21 MB |
+| 15x15 | 145 | 36 | 16 | 0.4 s | 45 MB |
+| 16x16 | 161 | 13,002,829,400 | 2,376,303,680 | 1.3 s | 107 MB |
+| 17x17 | 182 | 1,230,555,680,076 | 221,260,209,424 | 2.9 s | 264 MB |
+| 18x18 | 210 | 36 | 16 | 4.3 s | 683 MB |
+| 19x19 | 229 | 2,955,604,041,320 | 452,298,914,640 | 14 s | 1.7 GB |
+| 20x20 | 254 | 356,053,501,796,272 | 54,765,931,337,248 | 32 s | 4.4 GB |
+
+(4 cores of a 2.1 GHz Xeon. The time and memory are for `--count`, which also does all smaller widths and at least 1 larger one.) Almost all memory is for the [limits](#the-limits). It grows about 2.5 times for every next height.
+
+## The search
+
+The board is built point by point as in [section 3](#3-columns), and *waste* and *front* have the meaning of section 1 and 3. A column has
+
+- for each row of the front whether it is a stone, a liberty or an open point;
+- which stones of the front are connected to each other through the known stones;
+- whether the group is finished: there are stones, but none in the front;
+- the waste so far;
+- the number of ways to put stones that give this column.
+
+Equal columns are merged and their numbers are added. So columns that only differ in waste are both kept, and none is dropped because another one is better. A column that has a chain without stones in the front is dropped, unless that chain is the complete group. After a complete board column, a column and its upside down version are counted together: these can be completed in equally many ways.
+
+At the right edge the waste is known. The groups with the lowest waste have the most liberties (lemma 1), and their number is the sum of the numbers of these columns.
+
+## The limits
+
+A column is only interesting if some way to add points leads to a group with at least as many liberties as the formula, on a board of some width. Such groups exist, since the patterns in the main README reach the formula. Lemma 1 gives the highest waste such a group can have. So a column can be dropped if its waste plus the lowest waste of all points that can still be added is higher than that.
+
+**Waste of the loops.** Take a column with `k` chains, or `k = 1` if the group is finished. Look at the stones that are added after it until the group is complete. Such a stone can have a stone at its left, above it, at both sides, or at none of them. Let
+
+- `N` be the number of added stones with none;
+- `J` the number of added stones with both. Such a stone joins 2 chains or makes a loop;
+- `Q` the number of these `J` stones that complete a solid square of 2 by 2 stones. This is always a loop;
+- `L` the number of loops that these stones make.
+
+At the end there is 1 chain, so `k + N - (J - L) = 1`. That is `L = J - N - (k-1)`. Since `L >= Q`, the waste of these loops is
+
+    2L = 3L - L >= 3Q - J + N + (k-1)
+
+So if all added stones waste 1 for each of the `N` stones, `-1` for a stone of the `J`, and 2 instead if it is also one of the `Q`, that plus `k-1` is never more than the real waste of the loops. This no longer depends on which stones are connected.
+
+**The calculation.** What remains is the lowest waste that can be added to a front, where the waste for loops is counted in this way. It only depends on the stones and the open points of the front, and on whether the newest point is *joined* (section 3): then a stone below it completes a solid square. The program calculates this for every front before the search starts. It begins at the right edge and goes back one point at a time, and takes the best of a stone and an empty point every time. It does not look at the number of chains, so it also includes possibilities that are not one group. That only makes the limits higher, so no wanted group is dropped.
+
+**Every width.** The program does this for all widths together: after each board column the board can end or continue. Per 3 board columns the highest waste of a wanted group always rises by the same amount. (If the height is a multiple of 3 that is not true for smaller widths that are a multiple of 3. For these the program uses a waste that is too high, which again drops less.) Relative to that waste, the limits for a board column only depend on those for the next one. So as soon as they repeat after 3 board columns, they are known for every width. Widths 1, 2 and 3 have a different formula. They are done apart.
+
+**The general rule.** The columns after the next board column only depend on the present ones and on the limits. So if the columns after some width are the same as 3 board columns earlier, with a waste that is higher by exactly the amount above, everything repeats from there. The program compares the complete lists of columns.
+
+## Checks
+
+`test_group_search` compares the numbers with trying every group, on all boards up to 8x8 with at most 25 points. For height 1 it compares them with a formula. On larger boards it checks that they stay the same if the board is turned and if the limits are higher. It also checks that every best group is found equally often.
 
 # The proof
 
