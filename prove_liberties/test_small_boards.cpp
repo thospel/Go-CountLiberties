@@ -509,6 +509,8 @@ struct RelativeProverTest {
                 for (int a = 1; a < width; ++a)
                     for (int b = a + 1; b < width; ++b)
                         expect(left[b].sum() >= left[a].sum() - 3, "lemma 10");
+                for (int x = 1; x < width; ++x)
+                    expect(!left[x].column.stones || left[x].sum() >= 1, "lemma 19");
                 for (int x = 1; x < width; ++x) {
                     int const cost = waste - left[x].column.waste - right[width-x].column.waste;
                     expect(left[x].column.nr_chains + right[width-x].column.nr_chains - cost <=
