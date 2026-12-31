@@ -25,7 +25,7 @@
 // the lowest waste and the fewest chains
 template <class Packed>
 struct RightGroup {
-    std::vector<Packed> columns;
+    LongList<Packed> columns;
     int waste, nr_chains;
 };
 

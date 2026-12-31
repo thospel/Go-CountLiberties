@@ -9,7 +9,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <parallel/algorithm>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -19,6 +18,7 @@
 
 #include "board_rules.hpp"
 #include "go_back.hpp"
+#include "parallel_lists.hpp"
 #include "waste_limits.hpp"
 
 typedef unsigned __int128 GroupCount;
@@ -187,9 +187,8 @@ class GroupSearch {
         GroupCount count;
         bool operator<(CountedColumn const& other) const { return column < other.column; }
     };
-    typedef std::vector<CountedColumn> CountedColumns;
+    typedef LongList<CountedColumn> CountedColumns;
 
-    static void add_equal_columns(CountedColumns& columns);
     CountedColumns const& columns_after(int width) const {
         return width == width_ ? columns_ : earlier_columns_.at(width);
     }
@@ -215,19 +214,6 @@ class GroupSearch {
     // reference waste
     std::vector<std::vector<ChainColumn::Packed>> last_fronts_;
 };
-
-// Equal columns are merged and their counts are added
-inline void GroupSearch::add_equal_columns(CountedColumns& columns) {
-    __gnu_parallel::sort(columns.begin(), columns.end());
-    size_t nr_different = 0;
-    for (auto const& counted: columns) {
-        if (nr_different && columns[nr_different - 1].column == counted.column)
-            columns[nr_different - 1].count = add_counts(columns[nr_different - 1].count, counted.count);
-        else
-            columns[nr_different++] = counted;
-    }
-    columns.resize(nr_different);
-}
 
 inline bool GroupSearch::can_become_wanted(ChainColumn const& column, int row, bool is_joined) const {
     FrontPoint front[ChainColumn::MOST_ROWS];
@@ -260,12 +246,13 @@ inline void GroupSearch::add_board_column() {
                     result.push_back(CountedColumn{row == height_ - 1 ? lowest_version(packed) : packed, columns_[i].count});
                 });
         }
-        columns_.clear();
-        for (auto& result: results) {
-            columns_.insert(columns_.end(), result.begin(), result.end());
-            CountedColumns().swap(result);
-        }
-        add_equal_columns(columns_);
+        // Equal columns are merged and their counts are added
+        columns_ = sorted_together(results, [](CountedColumn const& counted) { return counted; },
+                                   [](CountedColumn& a, CountedColumn const& b) {
+            if (a.column != b.column) return false;
+            a.count = add_counts(a.count, b.count);
+            return true;
+        });
     }
     ++width_;
 }

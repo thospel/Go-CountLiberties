@@ -18,7 +18,7 @@
 template <class Packed>
 class CoveredColumns {
   public:
-    typedef std::vector<Packed> PackedColumns;
+    typedef LongList<Packed> PackedColumns;
 
     explicit CoveredColumns(ColumnFormat<Packed> const& format) : format_{&format} {}
 
@@ -47,7 +47,7 @@ class CoveredColumns {
     static int liberties(Column const& column) {
         return 2 * column.nr_chains - count_rows(column.stones) - 2 * count_rows(column.open) - column.waste;
     }
-    std::vector<SameStones> find_same_stones(PackedColumns const& columns) const;
+    LongList<SameStones> find_same_stones(PackedColumns const& columns) const;
     // Rows where both columns must have the same stones
     Rows equal_rows(int row) const {
         int const last_row = format_->height() - 1;
@@ -83,10 +83,10 @@ inline bool CoveredColumns<Packed>::covers(Column const& f, Column const& g, int
 }
 
 template <class Packed>
-auto CoveredColumns<Packed>::find_same_stones(PackedColumns const& columns) const -> std::vector<SameStones> {
+auto CoveredColumns<Packed>::find_same_stones(PackedColumns const& columns) const -> LongList<SameStones> {
     size_t const nr_columns = columns.size();
     if (nr_columns > UINT32_MAX) throw std::length_error("Too many columns to compare at once");
-    std::vector<std::vector<SameStones>> found(omp_get_max_threads());
+    std::vector<LongList<SameStones>> found(omp_get_max_threads());
     #pragma omp parallel num_threads(static_cast<int>(found.size()))
     {
         size_t const thread = omp_get_thread_num(), nr_threads = omp_get_num_threads();
@@ -108,9 +108,7 @@ auto CoveredColumns<Packed>::find_same_stones(PackedColumns const& columns) cons
             found[thread].push_back(same);
         }
     }
-    std::vector<SameStones> all;
-    for (auto const& by_thread: found) all.insert(all.end(), by_thread.begin(), by_thread.end());
-    return all;
+    return joined(found);
 }
 
 template <class Packed>
@@ -120,18 +118,23 @@ std::vector<char> CoveredColumns<Packed>::find(PackedColumns const& columns, int
     if (columns.empty()) return is_covered;
     int const height = format_->height();
     bool const is_complete = row == height - 1;
-    std::vector<SameStones> const same_stones = find_same_stones(columns);
+    LongList<SameStones> const same_stones = find_same_stones(columns);
 
     // Hash table with the place in same_stones, plus 1
     int bits = 1;
     while (static_cast<size_t>(1) << bits < 2 * same_stones.size()) ++bits;
-    std::vector<uint32_t> places(static_cast<size_t>(1) << bits, 0);
+    LongList<uint32_t> places(static_cast<size_t>(1) << bits);
+    // Starting the threads takes longer than the work for few columns
+    bool const has_many = same_stones.size() > 5000;
+    #pragma omp parallel for schedule(static) if(has_many)
+    for (size_t i = 0; i < places.size(); ++i) places[i] = 0;
     size_t const mask = places.size() - 1;
     auto hash = [&](Rows stones) { return static_cast<size_t>(stones * UINT64_C(0x9E3779B97F4A7C15) >> (64 - bits)); };
+    #pragma omp parallel for schedule(static) if(has_many)
     for (size_t i = 0; i < same_stones.size(); ++i) {
         size_t place = hash(same_stones[i].stones);
-        while (places[place]) place = (place + 1) & mask;
-        places[place] = i + 1;
+        // Only stores the number if no other thread has taken this place
+        while (!__sync_bool_compare_and_swap(&places[place], 0, i + 1)) place = (place + 1) & mask;
     }
     auto find_stones = [&](Rows stones) -> SameStones const* {
         for (size_t place = hash(stones); places[place]; place = (place + 1) & mask)
@@ -140,8 +143,8 @@ std::vector<char> CoveredColumns<Packed>::find(PackedColumns const& columns, int
     };
 
     // To skip most columns quickly
-    std::vector<int16_t> nr_liberties(columns.size());
-    std::vector<int8_t> nr_chains(columns.size());
+    LongList<int16_t> nr_liberties(columns.size());
+    LongList<int8_t> nr_chains(columns.size());
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < columns.size(); ++i) {
         Column const column = format_->unpack(columns[i]);
@@ -202,10 +205,13 @@ std::vector<char> CoveredColumns<Packed>::find(PackedColumns const& columns, int
 template <class Packed>
 void CoveredColumns<Packed>::erase(PackedColumns& columns, int row) const {
     std::vector<char> const is_covered = find(columns, row, [](Rows) { return true; });
-    size_t nr_kept = 0;
-    for (size_t i = 0; i < columns.size(); ++i)
-        if (!is_covered[i]) columns[nr_kept++] = columns[i];
-    columns.resize(nr_kept);
+    size_t const COLUMNS_PER_PART = 8192;
+    std::vector<PackedColumns> kept((columns.size() + COLUMNS_PER_PART - 1) / COLUMNS_PER_PART);
+    #pragma omp parallel for schedule(static) if(kept.size() > 2)
+    for (size_t part = 0; part < kept.size(); ++part)
+        for (size_t i = part * COLUMNS_PER_PART; i < std::min((part + 1) * COLUMNS_PER_PART, columns.size()); ++i)
+            if (!is_covered[i]) kept[part].push_back(columns[i]);
+    columns = joined(kept);
 }
 
 #endif /* COVERED_COLUMNS_HPP */
