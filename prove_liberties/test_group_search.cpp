@@ -8,7 +8,11 @@
 #include <string>
 #include <vector>
 
+#include "count_groups.hpp"
 #include "group_search.hpp"
+
+// Up to this width the formula is different, so these boards need their own limits
+static int const LAST_NARROW_WIDTH = 3;
 
 static int nr_failed = 0;
 
@@ -53,16 +57,16 @@ static GroupSearch::BestGroups try_every_group(int height, int width, bool must_
     return GroupSearch::BestGroups{most, counts[most]};
 }
 
-// The best groups for width 1, 2, ... last_width
+// The best groups for width 1, 2, ... last_width. added_liberties has the same meaning as
+// for GroupSearch
 static std::vector<GroupSearch::BestGroups> search(int height, int last_width, bool must_cover, int added_liberties = 0) {
-    int const MOST_NARROW = 3;
     std::vector<GroupSearch::BestGroups> best;
-    GroupSearch narrow(height, 1, MOST_NARROW, added_liberties, must_cover);
-    GroupSearch wide(height, MOST_NARROW + 1, WasteLimits::EVERY_WIDTH, added_liberties, must_cover);
+    GroupSearch narrow(height, 1, LAST_NARROW_WIDTH, added_liberties, must_cover);
+    GroupSearch wide(height, LAST_NARROW_WIDTH + 1, WasteLimits::EVERY_WIDTH, added_liberties, must_cover);
     for (int width = 1; width <= last_width; ++width) {
         wide.add_board_column();
-        if (width <= MOST_NARROW) narrow.add_board_column();
-        best.push_back((width <= MOST_NARROW ? narrow : wide).best_groups(width));
+        if (width <= LAST_NARROW_WIDTH) narrow.add_board_column();
+        best.push_back((width <= LAST_NARROW_WIDTH ? narrow : wide).best_groups(width));
     }
     return best;
 }
@@ -98,7 +102,8 @@ static void test_larger_boards() {
             for (int width = 1; width < height; ++width)
                 check(is_equal(best[height - 1][width - 1], best[width - 1][height - 1]),
                       board_name(height, width, must_cover) + " changes if the board is turned");
-        // Then the limits are higher, so they drop less
+        // If groups with 2 liberties less than the formula are also wanted, the limits are
+        // higher and fewer columns are dropped
         for (int height = 1; height <= 11; ++height) {
             auto const with_higher_limits = search(height, MOST, must_cover, -2);
             for (int width = 1; width <= MOST; ++width)
@@ -106,6 +111,39 @@ static void test_larger_boards() {
                       board_name(height, width, must_cover) + " changes if the limits are higher");
         }
     }
+}
+
+// Only for one size, because high limits make the search slow on large boards
+static void test_higher_limits_on_a_large_board() {
+    int const SIZE = 14;
+    for (bool must_cover: {false, true})
+        check(is_equal(search(SIZE, SIZE, must_cover).back(), search(SIZE, SIZE, must_cover, -1).back()),
+              board_name(SIZE, SIZE, must_cover) + " changes if the limits are higher");
+}
+
+// Stops the search as soon as the columns repeat, and compares the rule that follows from
+// that with the formula, also for much wider boards
+static void test_general_rule() {
+    int const LAST_WIDTH = 60;
+    for (bool must_cover: {false, true})
+        for (int height = 1; height <= 13; ++height) {
+            std::vector<int> most_liberties;
+            for (auto const& best: search(height, LAST_NARROW_WIDTH, must_cover)) most_liberties.push_back(best.liberties);
+            GroupSearch wide(height, LAST_NARROW_WIDTH + 1, WasteLimits::EVERY_WIDTH, 0, must_cover);
+            int earlier_width = 0;
+            while (earlier_width <= LAST_NARROW_WIDTH && wide.width() < LAST_WIDTH) {
+                wide.add_board_column();
+                earlier_width = wide.earlier_width_with_same_columns();
+                if (wide.width() > LAST_NARROW_WIDTH) most_liberties.push_back(wide.best_groups(wide.width()).liberties);
+            }
+            std::string const name = "Height " + std::to_string(height) + (must_cover ? " covered" : "");
+            check(earlier_width > LAST_NARROW_WIDTH, name + " has no general rule");
+            if (earlier_width <= LAST_NARROW_WIDTH) continue;
+            GeneralRule const rule(most_liberties, earlier_width);
+            for (int width = rule.first_width(); width <= LAST_WIDTH; ++width)
+                check(rule.liberties(width) == formula_liberties(height, width),
+                      name + " has a general rule that differs from the formula for width " + std::to_string(width));
+        }
 }
 
 // On a board of height 1 the best groups are series of width - 2 or fewer stones that
@@ -166,6 +204,8 @@ static void test_random_groups_on_larger_boards() {
 int main() {
     test_against_every_group();
     test_larger_boards();
+    test_higher_limits_on_a_large_board();
+    test_general_rule();
     test_height_1();
     test_random_groups();
     test_random_groups_on_larger_boards();

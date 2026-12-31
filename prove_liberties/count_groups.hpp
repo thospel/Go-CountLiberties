@@ -24,6 +24,45 @@ struct CountOptions {
     bool shows_group, must_cover, is_quiet;
 };
 
+// Gives the highest number of liberties for every width from first_width() on. The steps
+// from each width to the next one repeat
+class GeneralRule {
+  public:
+    // most_liberties has the highest number of liberties for width 1, 2, ... The search
+    // had the same columns after the last one of these widths as after earlier_width
+    GeneralRule(std::vector<int> const& most_liberties, int earlier_width) : first_width_{earlier_width} {
+        auto step = [&](int width) { return most_liberties[width] - most_liberties[width - 1]; };
+        int const last_width = most_liberties.size();
+        for (int width = earlier_width; width < last_width; ++width) steps_.push_back(step(width));
+        // The steps can already repeat before the columns do
+        for (; first_width_ > 1 && step(first_width_ - 1) == steps_.back(); --first_width_)
+            std::rotate(steps_.begin(), steps_.end() - 1, steps_.end());
+        first_liberties_ = most_liberties[first_width_ - 1];
+    }
+
+    int first_width() const { return first_width_; }
+    int liberties(int width) const {
+        int liberties = first_liberties_;
+        for (int i = 0; i < width - first_width_; ++i) liberties += steps_[i % steps_.size()];
+        return liberties;
+    }
+    // The number of liberties for the first width and the steps after it, for example
+    // 16 [+4 +6 +3]
+    std::string text() const {
+        std::string text = std::to_string(first_liberties_) + " [";
+        for (size_t i = 0; i < steps_.size(); ++i) text += (i ? " +" : "+") + std::to_string(steps_[i]);
+        return text + "]";
+    }
+
+  private:
+    int first_width_, first_liberties_;
+    // How many liberties the width after the first one adds, the width after that, and so
+    // on. After the last step the first one follows again
+    std::vector<int> steps_;
+};
+
+/* ========================================================================= */
+
 class GroupCounter {
   public:
     GroupCounter(int height, CountOptions const& options) : height_{height}, options_(options) {}
@@ -32,15 +71,15 @@ class GroupCounter {
 
   private:
     // Up to this width the formula is different, so these boards need their own limits
-    static int const MOST_NARROW = 3;
+    static int const LAST_NARROW_WIDTH = 3;
 
     void print_header() const;
     void print_width(GroupSearch const& search, GroupSearch::BestGroups const& best) const;
-    // The columns after x board columns are the same as after same_as board columns
-    void print_general_rule(int x, int same_as) const;
+    void print_general_rule(GeneralRule const& rule) const;
     std::string used_time() const;
     // Adds board columns and prints the result for each width from first_width on.
-    // Stops after last_width, or if that is 0 as soon as everything is known
+    // Stops after last_width, or if that is 0 as soon as the square board is done
+    // and the general rule is known
     void search_widths(GroupSearch& search, int first_width, int last_width);
     // Does search_widths() for the boards from first_width on, with their own limits, and
     // chooses a group if solution_width() is one of these widths
@@ -88,24 +127,15 @@ inline std::string GroupCounter::used_time() const {
     return text;
 }
 
-inline void GroupCounter::print_general_rule(int x, int same_as) const {
-    // The steps from width first to first + 1, and so on
-    int first = same_as;
-    std::vector<int> steps;
-    auto step = [&](int width) { return most_liberties_[width] - most_liberties_[width - 1]; };
-    for (int width = same_as; width < x; ++width) steps.push_back(step(width));
-    // The rule can start earlier than the columns repeat
-    for (; first > 1 && step(first - 1) == steps.back(); --first) std::rotate(steps.begin(), steps.end() - 1, steps.end());
-    printf("  General rule for width >= %d: %d [", first, most_liberties_[first - 1]);
-    for (size_t i = 0; i < steps.size(); ++i) printf("%s+%d", i ? " " : "", steps[i]);
-    printf("] (%s)\n", used_time().c_str());
+inline void GroupCounter::print_general_rule(GeneralRule const& rule) const {
+    printf("  General rule for width >= %d: %s (%s)\n", rule.first_width(), rule.text().c_str(), used_time().c_str());
 }
 
 inline void GroupCounter::search_widths(GroupSearch& search, int first_width, int last_width) {
     while (!last_width || search.width() < last_width) {
         search.add_board_column();
         int const width = search.width();
-        int const same_as = last_width ? 0 : search.same_as_width();
+        int const earlier_width = last_width ? 0 : search.earlier_width_with_same_columns();
         if (width < first_width) continue;
         GroupSearch::BestGroups const best = search.best_groups(width);
         int const formula = formula_liberties(height_, width);
@@ -115,17 +145,17 @@ inline void GroupCounter::search_widths(GroupSearch& search, int first_width, in
         most_liberties_.push_back(best.liberties);
         if (!options_.is_quiet || best.liberties > formula) print_width(search, best);
         if (last_width) continue;
-        if (same_as >= first_width && width >= height_) {
-            print_general_rule(width, same_as);
+        if (earlier_width >= first_width && width >= height_) {
+            print_general_rule(GeneralRule(most_liberties_, earlier_width));
             return;
         }
     }
 }
 
 inline void GroupCounter::search_and_choose(int first_width, int last_width) {
-    bool const is_narrow = first_width <= MOST_NARROW;
+    bool const is_narrow = first_width <= LAST_NARROW_WIDTH;
     bool const chooses_group = options_.shows_group && solution_width() >= first_width &&
-        (!is_narrow || solution_width() <= MOST_NARROW);
+        (!is_narrow || solution_width() <= LAST_NARROW_WIDTH);
     GroupSearch search(height_, first_width, is_narrow ? last_width : WasteLimits::EVERY_WIDTH,
                        0, options_.must_cover, chooses_group);
     search_widths(search, first_width, last_width);
@@ -140,8 +170,8 @@ inline void GroupCounter::search_and_choose(int first_width, int last_width) {
 
 inline bool GroupCounter::run() {
     if (!options_.is_quiet) print_header();
-    search_and_choose(1, options_.width ? std::min(options_.width, int{MOST_NARROW}) : MOST_NARROW);
-    if (!options_.width || options_.width > MOST_NARROW) search_and_choose(MOST_NARROW + 1, options_.width);
+    search_and_choose(1, options_.width ? std::min(options_.width, int{LAST_NARROW_WIDTH}) : LAST_NARROW_WIDTH);
+    if (!options_.width || options_.width > LAST_NARROW_WIDTH) search_and_choose(LAST_NARROW_WIDTH + 1, options_.width);
     if (options_.width && !options_.is_quiet)
         printf("  Widths 1 to %d are done (%s)\n", options_.width, used_time().c_str());
     if (options_.shows_group) show(solution_, height_, solution_waste_, start_);
