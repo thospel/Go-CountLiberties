@@ -1,6 +1,6 @@
 # The highest number of liberties of one group, for every board with both sides at least 4
 
-**Nobody except the author has reviewed this proof yet.** It can be read on its own. The tables are also in `proof_table_a.txt` and `proof_table_b.txt`. `make check_single_proof` runs all programs that are mentioned here, in a few seconds.
+**This proof has been checked independently and no mistakes were found, but the present form of lemma 4 and part 5 still has to be checked, and no other person has reviewed it yet.** It can be read on its own. The tables are also in `proof_table_a.txt` and `proof_table_b.txt`. `make check_single_proof` runs all programs that are mentioned here, in a few seconds.
 
 **Theorem.** Take a board of `h` rows and `n` columns, both at least 4. The highest number of liberties that one group can have is
 
@@ -12,6 +12,8 @@
 | no side a multiple of 3, otherwise | `(2hn - h - n + 2)/3` |
 
 A *group* is a set of 1 or more stones that is connected through horizontal and vertical neighbours. A *liberty* is an empty point next to at least one stone. Rows and columns are numbered from 1. Row 1 is the top.
+
+Turning a board a quarter or looking at it in a mirror changes nothing about groups and liberties. A quarter turn swaps `h` and `n`. So we may always choose which side is `h` and which is `n`.
 
 Part 1 to 5 show that no group has more. Part 6 gives a group that has this many.
 
@@ -30,7 +32,14 @@ Now define
 
 **Lemma 1.** For one group `V - E + Q <= 1`. So `3L <= 2hn + 3 - K`.
 
-*Proof.* Every solid square has a connection as its right side. Different squares have different ones. Remove these `Q` connections. The stones are still connected: go through the removed connections from left to right. The 2 stones of a removed connection are also connected by going one column to the left, down 1 row, and back. The 2 horizontal steps were not removed, and for the step down there still is a way, because it is further to the left. So `V` stones are connected by `E - Q` connections. That takes at least `V - 1`. ∎
+*Proof.* The right side of a solid square is a connection between 2 stones below each other. Different squares have different right sides. Remove these `Q` connections.
+
+The stones are still connected. To see that, take 2 stones below each other in column `c`. They are still connected, perhaps by a longer way. This follows by going through the columns from left to right:
+
+- If their connection was not removed there is nothing to show. In column 1 none is removed.
+- If it was removed, the 2 points at their left in column `c-1` are also stones. We already know that those 2 are still connected. The 2 connections from column `c-1` to column `c` go from left to right, and those are never removed. So there is a way: left, down through what we already know, and right.
+
+So the group of `V` stones is still connected, with `E - Q` connections. Connecting `V` stones takes at least `V - 1` connections: start with one stone, and every next stone needs a new one. So `E - Q >= V - 1`. ∎
 
 So a high `K` means few liberties. What makes `K` useful is that it is a sum of small costs that only depend on points next to each other.
 
@@ -54,7 +63,10 @@ Let `K_c` be the sum of the costs in the first `c` columns.
 
 **Lemma 2.** `K_n = K`.
 
-*Proof.* `K` counts 2 for every point, -3 for every liberty, +3 for every stone, -3 for every connection and +3 for every solid square. A `-` is a liberty: `2 - 3 = -1`. An `o` costs 2. If it gets a stone at its right it is a liberty after all, and that stone pays the -3. A stone costs `2 + 3 = 5`. It pays for the connections at its left and above it, and for the square that it completes. ∎
+*Proof.* `K` counts 2 for every point, -3 for every liberty, +3 for every stone, -3 for every connection and +3 for every solid square.
+
+- *Empty points.* A `-` is a liberty, and costs `2 - 3 = -1`. An `o` costs 2. The only neighbour that its front doesn't know is the one at its right. If that is a stone the `o` is a liberty after all, and that stone pays the -3. If not, it is no liberty. So every liberty is counted once: by itself if it is a `-`, and by the stone at its right if it is an `o`.
+- *Stones.* A stone costs `2 + 3 = 5`. Every connection is paid by the stone at its right or lower end, and every solid square by its lower right stone. ∎
 
 ## 2. The tables
 
@@ -116,43 +128,63 @@ So `K >= n + h + 1`, or `n + h` if both are 1 more than a multiple of 3. With le
 
 If `h` is a multiple of 3, call a column *straight* if it has stones in exactly the rows 2, 5, 8, ..., `h-1`. For other heights no column is called straight.
 
-**Lemma 4.** Let `h >= 4`. If a group has stones in more than 1 column, and no straight column, then `3L <= (2h-1)n + 2`.
+**Lemma 4.** Let `h >= 4` and `n >= 4`. If a group has no straight column, then `3L <= (2h-1)n + 2`.
 
-*Proof.* If columns 1 and 2 are both empty, remove column 1. That changes no liberties, and makes the right side lower. The same is true at the other side of the board. So we may assume that the first column `f` with stones is 1 or 2, and the last one, `l`, is `n-1` or `n`. The group is connected, so all columns from `f` to `l` have stones. Then
+*Proof.* We show that `K_n - n >= B(f_n)`. That is at least 1, so `K >= n + 1`, and lemma 1 gives `3L <= 2hn + 3 - (n+1)`.
 
-1. if `f = 1`: `K_1 - 1 >= B(f_1)`;
-2. if `f = 2`: `K_3 - 3 >= B(f_3)`;
-3. for all further columns up to `l`: `B(f_{c+1}) <= B(f_c) + (cost of column c+1) - 1`;
-4. if `l = n-1`: `B(f_l) + (cost of column n) - 1 >= 1`.
+*One more column.* If fronts `f_c` and `f_{c+1}` are both not straight, also if they have no stones, then
 
-These are checked by a computer for all heights at once, only for columns with stones that are not straight, see part 5. So `K_l - l >= B(f_l)`, and `K - n >= 1` in both cases: if `l = n` because `B` is at least 1, and otherwise by 4. Lemma 1 gives `3L <= 2hn + 3 - (n+1)`. ∎
+    B(f_{c+1}) <= B(f_c) + (cost of column c+1) - 1
 
-*Stones in only 1 column.* It is one series of `s` stones, with at most `2s` liberties at the sides and `h - s` (and at most 2) at the ends. So `L <= 2h`. The formula is higher: at least `6(2h-1)/3 = 4h-2`, or `h(2*6-1)/3` if both sides are a multiple of 3. So only groups with stones in more columns are left.
+So if `K_c - c >= B(f_c)` for some `c`, the same is true for all later columns, up to `n`. It remains to find a `c` to start with. That depends on the first column with a stone:
 
-**Only 1 side is a multiple of 3.** Turn the board so that this is `n`. Then `h` is not one, so there are no straight columns. Lemma 4 gives `3L <= n(2h-1) + 2`. `n(2h-1)` is a multiple of 3, so `L <= n(2h-1)/3`. **That is the formula.**
+- *Column 1.* Then `K_1 - 1 >= B(f_1)`.
+- *Column 3 or later.* Then the first 2 columns have only `o`. So `K_2 - 2 = 4h - 2`, and `B(f_2) = 1 + 1 + 2(h-1) = 2h`, which is less.
+- *Column 2, and there is a stone in column 3.* Then `K_3 - 3 >= B(f_3)`.
+- *Column 2, and there is no stone in column 3.* The group is connected, so all its stones are in column 2. Look at the board in a mirror. Then they are all in column `n-1`, which is at least 3. That case was already done.
+
+The lines with `B` are checked by a computer for all heights at once, see part 5. ∎
+
+**Only 1 side is a multiple of 3.** Turn the board so that this is `n`. Then `h` is not a multiple of 3, so there are no straight columns. Lemma 4 gives `3L <= n(2h-1) + 2`. `n(2h-1)` is a multiple of 3, so `L <= n(2h-1)/3`. **That is the formula.**
 
 **Both sides are a multiple of 3.** Turn the board so that `h <= n`.
 
 - *There is no straight column.* Lemma 4 gives `3L <= 2hn - n + 2 <= 2hn - h + 2`. `2hn - h` is a multiple of 3, so `L <= h(2n-1)/3`. **That is the formula.**
-- *There is a straight column.* Insert a copy of it directly at its right. It is still 1 group: every copied stone is next to the original, and what was next to the original at the right is now next to the copy. Every other point of a straight column is directly above or below one of its stones, so the copy has `2h/3` liberties. The liberties in other columns stay. So this is a group with `L + 2h/3` liberties on a board with `n+1` columns. Only 1 side of that board is a multiple of 3, so `L + 2h/3 <= h(2(n+1)-1)/3`. That gives `L <= h(2n-1)/3`. **That is the formula.** ∎
+- *There is a straight column.* Insert a copy of it directly at its right. Then
+  - it is still 1 group: every stone of the copy is next to the original stone at its left, and a stone that was next to the original at the right is now next to the copy;
+  - the copy has `2h/3` liberties: its stones are in rows 2, 5, ..., `h-1`, so every other point of it is directly above or below one;
+  - all other points are a liberty exactly if they were one before. The other points of the original column are next to a stone above or below them. The column at its left still has the original at its right, and the column at the right now has the copy at its left, with the same stones.
+
+  So this is a group with `L + 2h/3` liberties on a board with `n+1` columns. Only 1 side of that board is a multiple of 3, and for those boards the formula is already proven. So `L + 2h/3 <= h(2(n+1)-1)/3`. That gives `L <= h(2n-1)/3`. **That is the formula.** ∎
 
 ## 5. The check for all heights
 
-What must be checked is always: a sum over the rows of a column is at least some number, for every height and every pair of an old front `F` and a new front `G` next to it. What one row `r` adds to the sum only depends on
+What must be checked is always: a sum over the rows of a column is at least some number, for every height and every pair of an old front `F` and a new front `G` next to it.
 
-- `r` modulo 3;
-- the points of F and G in rows `r-2`, `r-1` and `r`;
-- for lemma 4: if the stones of F, and those of G, in the rows until `r` are as in a straight column, are none, or are something else.
+**Going down one row.** What row `r` adds to the sum depends on `r` modulo 3 and on the points of F and G in rows `r-2`, `r-1` and `r`. So before row `r` is added, all that matters is
 
-Call this a *situation*. (Which points can be next to each other is part of it: an `o` is never next to an `X`, and a `-` in G has a stone at its left, above it or below it.) The next row leads from one situation to another.
+- the number of the last row, `r-1`. Rows 0 to 3 are different, and rows 4, 5 and 6 stand for all later rows with the same remainder modulo 3;
+- the points of F and G in the last 2 rows, `r-2` and `r-1`;
+- for table B: if the stones of F, and those of G, are so far exactly those of a straight column. At the start also if G has no stones so far.
 
-`check_proof.py` calculates for each situation the lowest sum of all series of rows that lead to it. It goes on until nothing gets lower. After that there is a number `P(s)` for every situation `s`, with
+Call this a *situation*. The first situation is the one before row 1, with the imagined points in row -1 and 0. Each row leads from one situation to another.
 
-- `P(start) <= 0`;
+**Which points are possible.**
+
+- In one front an `o` is never directly above or below an `X`.
+- An `o` of G has no `X` at its left in F. The other way around is possible: an `o` of F can have an `X` at its right in G. That is the stone that pays the -3.
+- A `-` of G has an `X` at its left, above it or below it. If it has none at its left or above it, the next row must have one below it.
+- A `-` of F can have its stone at its left, which is not known here. So it is always allowed. That may give more cases than there are, which does no harm. Only if F is column 2 with the first stones, a `-` must have a stone above or below it.
+
+**Which row can be the last one.** Row `h`, so any row from 4. For table A only if it is not a multiple of 3. For table B only if F and G are not straight, and that only matters if the row is a multiple of 3. For the start in column 1, and for the start in column 2, G must also have a stone. A `-` of G in the last row can't have a stone below it, so it must have one at its left or above it.
+
+**The check.** `check_proof.py` calculates for each situation the lowest sum of all series of rows that lead to it. It goes on until nothing gets lower. Then there is a number `P(s)` for every situation `s`, with
+
+- `P(first situation) <= 0`;
 - `P(t) <= P(s) +` what the row adds, for every step from `s` to `t`;
-- `P(s)` is at least the number that is needed, for every `s` that can be the last row.
+- `P(s)` is at least the number that is needed, for every `s` that can be after the last row.
 
-These 3 lines are the proof. By going down the rows the sum is at least `P(s)` in every row, on a board of any height. It doesn't matter how the `P(s)` were found. All checks together have 6900 situations and take 0.1 seconds, with only whole numbers.
+These 3 lines are the proof. The first 2 say that after every row the sum is at least `P(s)`, by going down the rows one by one, on a board of any height. The last one says that this is enough. It doesn't matter how the `P(s)` were found. No check has more than 317 situations, and all of them together have 1437. It takes 0.1 seconds, with only whole numbers.
 
 It also doesn't matter how the numbers in the tables were found. (With linear programming: all these lines are linear inequalities for the numbers in the tables and the `P(s)`.)
 
@@ -182,7 +214,9 @@ The group is a comb: a bar in row 2, and teeth that go down from it to the last 
     .X..X.     .X..X.X.     .X..X..
     .X..X.     .X..X.X.     .X..X..
 
-Each is clearly 1 group. **In every one exactly 2 empty points have no stone next to them.** These are the 2 top corners, or for the last comb the top left and the bottom right corner. All others have one: in row 1 there is the bar below them, and lower down no point is more than 1 column away from a tooth. In the last comb that is not true for column `n`, but there one of every 3 rows has a stone, and the last one is in row `h-2`. So `L = hn - V - 2`:
+Each is 1 group. The stones of the bar are next to each other. A tooth is a series of stones below each other that starts in the bar. The extra stones in columns `n-1` and `n` are next to the last tooth, which is in column `3a-1 = n-2`.
+
+**In every one exactly 2 empty points have no stone next to them.** These are the 2 top corners, or for the last comb the top left and the bottom right corner. All others have one: in row 1 there is the bar below them, and lower down no point is more than 1 column away from a tooth. In the last comb that is not true for column `n`, but there one of every 3 rows has a stone, and the last one is in row `h-2`. So `L = hn - V - 2`:
 
 | comb | V | L |
 |---|---|---|

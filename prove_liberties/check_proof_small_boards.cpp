@@ -142,8 +142,10 @@ char const* SmallBoard::find_mistake(Board board, bool& is_one_group) const {
         }
 
     int cost = 0;
-    // No column without stones and no straight one from the first one with stones
-    bool is_for_table_b = first == 1 || first == 2;
+    // Lemma 4: the number of columns from where B is not too high. Not at all if there are
+    // only stones in column 2, and not from the first straight column
+    int const start_of_table_b = first == 1 ? 1 : first != 2 ? 2 : stones_in(board, 3) ? 3 : width_ + 1;
+    bool has_straight = false;
     Front front{0, 0};
     for (int column = 1; column <= width_; ++column) {
         Rows const stones = stones_in(board, column);
@@ -151,9 +153,8 @@ char const* SmallBoard::find_mistake(Board board, bool& is_one_group) const {
         cost += column_cost(front, new_front);
         front = new_front;
         if (height_ % 3 && number(column % 3, front) > cost - column) return "lemma 3, table A";
-        if (column < first) continue;
-        is_for_table_b = is_for_table_b && stones && !is_straight(stones);
-        if (is_for_table_b && (first == 1 || column >= 3) && number(TABLE_B, front) > cost - column) return "lemma 4, table B";
+        has_straight = has_straight || is_straight(stones);
+        if (!has_straight && column >= start_of_table_b && number(TABLE_B, front) > cost - column) return "lemma 4, table B";
     }
 
     int const liberties = count_liberties(board), nr_points = height_ * width_;
@@ -165,9 +166,8 @@ char const* SmallBoard::find_mistake(Board board, bool& is_one_group) const {
     if (euler > 1) return "lemma 1";
     if (height_ % 3 && width_ % 3 &&
         3 * liberties > 2 * nr_points - height_ - width_ + 2 + (height_ % 3 == 1 && width_ % 3 == 1)) return "the formula";
-    bool has_straight = false;
-    for (int column = first; column <= last; ++column) has_straight = has_straight || is_straight(stones_in(board, column));
-    if (first < last && !has_straight && 3 * liberties > (2 * height_ - 1) * width_ + 2) return "lemma 4";
+    // Boards of 3 columns are too small for a group with only stones in column 2
+    if ((width_ >= 4 || first < last) && !has_straight && 3 * liberties > (2 * height_ - 1) * width_ + 2) return "lemma 4";
     return nullptr;
 }
 

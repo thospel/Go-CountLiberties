@@ -22,12 +22,12 @@ TOO_LOW = -200
 
 Situation = namedtuple('Situation', [
     'row',
-    # The points in this row and the 2 rows above it
+    # The points in the row above this one and in this row
     'old_points', 'new_points',
     # What the stones of these fronts are until this row, see stones_until()
     'old_stones', 'new_stones'])
-# Before row 1. The first of the 3 points is never used
-ABOVE_THE_BOARD = Situation(0, '-X-', '-X-', 'straight', 'straight')
+# Before row 1
+ABOVE_THE_BOARD = Situation(0, 'X-', 'X-', 'straight', 'straight')
 
 
 def read_table(file_name):
@@ -70,6 +70,19 @@ def stones_until(row, point, stones_above):
     return 'none' if stones_above == 'none' or row <= 2 else 'other'
 
 
+def not_followed(row, point, stones_above):
+    return 'not followed'
+
+
+def straight_or_not(row, point, stones_above):
+    return 'straight' if stones_until(row, point, stones_above) == 'straight' else 'other'
+
+
+def is_not_straight(row, stones):
+    """Of a complete front. Only heights that are a multiple of 3 have straight fronts"""
+    return stones != 'straight' or row % 3 != 0
+
+
 def has_reason(liberty, left, above):
     """An empty point next to a stone has that stone at its left, above it, or still below it"""
     return liberty != '-' or left == 'X' or above == 'X'
@@ -92,7 +105,7 @@ def lowest_sums(first, steps):
 
 class Checks:
     def __init__(self):
-        self.nr_situations = 0
+        self.nr_situations = []
         self.is_right = True
 
     def report(self, what, lowest, needed):
@@ -101,33 +114,36 @@ class Checks:
         print('  %-72s %2d, needed %d%s' % (what, lowest, needed, '' if is_right else '   WRONG'))
 
     def column(self, what, needed, old_number, new_number, old_points=POINTS, new_points=POINTS,
-               old_front_is_complete=False, is_allowed=lambda situation: True, constant=0):
+               is_only_front_with_stones=False, old_stones=not_followed, new_stones=not_followed,
+               is_allowed=lambda situation: True, constant=0):
         """The lowest sum of cost + old_number - new_number over the rows of a column. These
-        functions get the row and the last 3 points of a front. Without
-        old_front_is_complete a "-" of the old front may also have no stone next to it. That
-        only gives more cases than needed"""
+        functions get the row and the last 3 points of a front. old_stones and new_stones say
+        what must be known of the stones above. The front at the left of the old one is not
+        known, so a "-" of the old front needs no stone above or below it, except with
+        is_only_front_with_stones"""
         def steps(now):
             row = next_row(now.row)
             above, left_above = now.new_points[-1], now.old_points[-1]
             for left in old_points:
                 if now.row and not can_be_below(left_above, left): continue
-                if (now.row and old_front_is_complete and left != 'X'
-                    and not has_reason(left_above, '-', now.old_points[-2])): continue
+                if (now.row and is_only_front_with_stones and left != 'X'
+                    and not has_reason(left_above, '-', now.old_points[0])): continue
                 for point in new_points:
                     if now.row and not can_be_below(above, point): continue
                     if point == 'o' and 'X' in (left, above): continue
-                    if now.row and point != 'X' and not has_reason(above, left_above, now.new_points[-2]): continue
-                    old, new = now.old_points[1:] + left, now.new_points[1:] + point
-                    yield (Situation(row, old, new, stones_until(row, left, now.old_stones),
-                                     stones_until(row, point, now.new_stones)),
+                    if now.row and point != 'X' and not has_reason(above, left_above, now.new_points[0]): continue
+                    old, new = now.old_points + left, now.new_points + point
+                    yield (Situation(row, old[1:], new[1:], old_stones(row, left, now.old_stones),
+                                     new_stones(row, point, now.new_stones)),
                            cost(left, left_above, above, point) + old_number(row, old) - new_number(row, new))
 
         lowest = lowest_sums(ABOVE_THE_BOARD, steps)
-        self.nr_situations += len(lowest)
+        self.nr_situations.append(len(lowest))
         ends = [total for situation, total in lowest.items()
                 if can_be_last(situation.row) and is_allowed(situation)
-                and has_reason(situation.new_points[-1], situation.old_points[-1], situation.new_points[-2])
-                and (not old_front_is_complete or has_reason(situation.old_points[-1], '-', situation.old_points[-2]))]
+                and has_reason(situation.new_points[-1], situation.old_points[-1], situation.new_points[0])
+                and (not is_only_front_with_stones
+                     or has_reason(situation.old_points[-1], '-', situation.old_points[0]))]
         if not ends: raise SystemExit('WRONG: no last row was reached')
         self.report(what, min(ends) + constant, needed)
 
@@ -138,11 +154,11 @@ class Checks:
             row = next_row(now.row)
             for point in POINTS:
                 if now.row and not can_be_below(now.old_points[-1], point): continue
-                points = now.old_points[1:] + point
-                yield ABOVE_THE_BOARD._replace(row=row, old_points=points), number(row, points) - 1
+                points = now.old_points + point
+                yield ABOVE_THE_BOARD._replace(row=row, old_points=points[1:]), number(row, points) - 1
 
         lowest = lowest_sums(ABOVE_THE_BOARD, steps)
-        self.nr_situations += len(lowest)
+        self.nr_situations.append(len(lowest))
         ends = [total for situation, total in lowest.items()
                 if can_be_last(situation.row) and situation.row % 3 == height % 3]
         if not ends: raise SystemExit('WRONG: no last row was reached')
@@ -181,24 +197,26 @@ def check_table_b(checks, table):
         """Of this row in column 1 without stones, and in column 2 with these points"""
         return cost('-', '-', '-', 'o') + cost('o', 'o', points[-2] if row > 1 else '-', points[-1])
 
-    def is_allowed_front(row, stones):
-        """Has a stone and is not straight. Only heights that are a multiple of 3 have straight fronts"""
-        return stones == 'other' or stones == 'straight' and row % 3 != 0
-
-    def old_is_allowed(situation): return is_allowed_front(situation.row, situation.old_stones)
-    def new_is_allowed(situation): return is_allowed_front(situation.row, situation.new_stones)
-    def both_are_allowed(situation): return old_is_allowed(situation) and new_is_allowed(situation)
+    def old_is_not_straight(situation): return is_not_straight(situation.row, situation.old_stones)
+    def new_is_not_straight(situation): return is_not_straight(situation.row, situation.new_stones)
+    def both_are_not_straight(situation): return old_is_not_straight(situation) and new_is_not_straight(situation)
+    def new_has_stones_not_straight(situation): return situation.new_stones != 'none' and new_is_not_straight(situation)
 
     print('Table B, for all heights')
     # The edge of the board costs the same as a column with only "-"
     checks.column('first stones in column 1: cost of column 1 - 1 - B(front 1)', 0, no_number, number,
-                  old_points='-', is_allowed=new_is_allowed, constant=-1 - CONSTANT)
+                  old_points='-', new_stones=stones_until, is_allowed=new_has_stones_not_straight,
+                  constant=-1 - CONSTANT)
     checks.column('first stones in column 2: cost of columns 1 to 3 - 3 - B(front 3)', 0, cost_until_column_2, number,
-                  old_front_is_complete=True, is_allowed=both_are_allowed, constant=-3 - CONSTANT)
+                  is_only_front_with_stones=True, old_stones=straight_or_not, new_stones=stones_until,
+                  is_allowed=lambda situation: old_is_not_straight(situation) and new_has_stones_not_straight(situation),
+                  constant=-3 - CONSTANT)
+    checks.column('columns 1 and 2 without stones: cost of these columns - 2 - B(front 2)', 0,
+                  lambda row, points: cost('-', '-', '-', 'o'), number, old_points='o', new_points='o',
+                  constant=-2 - CONSTANT)
     checks.column('B(old front) + cost - 1 - B(new front)', 0, number, number,
-                  is_allowed=both_are_allowed, constant=CONSTANT - 1 - CONSTANT)
-    checks.column('B(old front) + cost of a last column without stones - 1', 1, number, no_number,
-                  new_points='o-', is_allowed=old_is_allowed, constant=CONSTANT - 1)
+                  old_stones=straight_or_not, new_stones=straight_or_not,
+                  is_allowed=both_are_not_straight, constant=CONSTANT - 1 - CONSTANT)
     checks.report('lowest number in the table', min(numbers[0] for numbers in table.values()), 0)
 
 
@@ -208,7 +226,8 @@ def main():
     checks = Checks()
     check_table_a(checks, read_table(file_names[0]))
     check_table_b(checks, read_table(file_names[1]))
-    print('%d situations: %s' % (checks.nr_situations, 'everything is right' if checks.is_right else 'WRONG'))
+    print('%d situations, at most %d in one check: %s' % (
+        sum(checks.nr_situations), max(checks.nr_situations), 'everything is right' if checks.is_right else 'WRONG'))
     return not checks.is_right
 
 

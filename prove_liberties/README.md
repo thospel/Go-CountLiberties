@@ -6,7 +6,7 @@ This program proves, for one board height, that no group on any board of that he
     ./prove_liberties 18
     make test
 
-**[PROOF.md](PROOF.md) is a single proof of the formula for every board with both sides at least 4**, that can be read on its own. It also shows that the formula is reached. `make check_single_proof` checks it. Nobody except the author has reviewed it yet.
+**[PROOF.md](PROOF.md) is a single proof of the formula for every board with both sides at least 4**, that can be read on its own. It also shows that the formula is reached. `make check_single_proof` checks it. It has been checked independently and no mistakes were found, but the present form of lemma 4 and part 5 still has to be checked, and no other person has reviewed it yet.
 
 This file also has 3 proofs for all sizes at once. Together they cover every board with both sides at least 4. They need no search, only 3 small tables that are checked in less than a second:
 
