@@ -1,0 +1,18 @@
+# See check_proof.py and PROOF.md. The last 3 points of a front, and the number
+--- 0
+--o 2
+--X 2
+-o- 1
+-oo 2
+-X- 0
+-XX 1
+o-- 0
+o-o 0
+o-X 1
+oo- 1
+ooo 2
+X-- 0
+X-o 1
+X-X 2
+XX- 0
+XXX 1

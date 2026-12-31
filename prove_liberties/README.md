@@ -6,7 +6,9 @@ This program proves, for one board height, that no group on any board of that he
     ./prove_liberties 18
     make test
 
-There are also 3 proofs for all sizes at once. Together they cover every board with both sides at least 4. They need no search, only 3 small tables that are checked in less than a second:
+**[PROOF.md](PROOF.md) is a single proof of the formula for every board with both sides at least 4**, that can be read on its own. It also shows that the formula is reached. `make check_single_proof` checks it. It has been checked independently and no mistakes were found, but the present form of lemma 4 and part 5 still has to be checked, and no other person has reviewed it yet.
+
+This file also has 3 proofs for all sizes at once. Together they cover every board with both sides at least 4. They need no search, only 3 small tables that are checked in less than a second:
 
     make check_proofs
 
@@ -20,7 +22,7 @@ So if the proof for 1 side is wrong, the one for 2 sides is not a proof either. 
 
 Boards with a side of 1, 2 or 3 have [their own formulas](../README.md). These are proven by running `count_liberties` for the heights 1, 2 and 3, since that proves its result for every width. The proofs here do not cover them.
 
-**The proofs for 1 side and for no side have been reviewed once, and no mistakes were found. Nobody except the author has reviewed the proof for 2 sides yet.** For the heights where the search has been done it is an independent check of them.
+**These 3 proofs have been checked independently and no mistakes were found, but no other person has reviewed them yet.** For the heights where the search has been done it is an independent check of them.
 
 It needs g++ with OpenMP, nothing else. Perl and the rest of this repository are not used. `./prove_liberties --help` shows the options.
 
@@ -605,7 +607,7 @@ It does not matter how the table was found. (1, 2 and 3 are a set of linear ineq
 
 ## 10. All boards with 2 sides that are multiples of 3
 
-This is a proof for all these boards at once, without a search. It uses the theorem for [boards with one side that is a multiple of 3](#all-boards-with-one-side-that-is-a-multiple-of-3). It has not been reviewed yet.
+This is a proof for all these boards at once, without a search. It uses the theorem for [boards with one side that is a multiple of 3](#all-boards-with-one-side-that-is-a-multiple-of-3).
 
 Let the height `h` and the width `n` both be a multiple of 3 and at least 6. Turn the board if necessary, so that `h <= n`. Then the formula is `F(h,n) = h(2n-1)/3`, with a waste of `h+2`. By lemma 1 the waste is always 2 more than a multiple of 3. So **a group beats the formula exactly if its waste is at most `h-1`**.
 
