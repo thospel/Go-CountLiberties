@@ -81,7 +81,7 @@ class ColumnFormat {
     }
     // Keeps the lowest waste of columns that are the same for the rest
     void sort_and_merge(std::vector<Packed>& columns) const {
-        __gnu_parallel::sort(columns.begin(), columns.end(), __gnu_parallel::balanced_quicksort_tag());
+        __gnu_parallel::sort(columns.begin(), columns.end());
         columns.erase(std::unique(columns.begin(), columns.end(), [&](Packed a, Packed b) {
             return front(a) == front(b);
         }), columns.end());

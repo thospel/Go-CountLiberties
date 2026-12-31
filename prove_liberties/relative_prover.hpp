@@ -406,7 +406,7 @@ void RelativeProver<Packed>::add_board_column(List const& list, bool is_first_bo
                 __gnu_parallel::sort(columns.begin(), columns.end(), [&](Packed a, Packed b) {
                     Packed const first_a = a & ~ignored, first_b = b & ~ignored;
                     return first_a != first_b ? first_a < first_b : a < b;
-                }, __gnu_parallel::balanced_quicksort_tag());
+                });
             }
             std::vector<PackedColumns> made(omp_get_max_threads());
             #pragma omp parallel
