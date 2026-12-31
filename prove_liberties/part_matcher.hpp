@@ -91,7 +91,7 @@ void RowTree::add_columns(ColumnFormat<Packed> const& format, std::vector<Packed
     typedef std::pair<Number, WasteAndChains> Sorted;
     __gnu_parallel::sort(sorted.begin(), sorted.end(), [](Sorted const& a, Sorted const& b) {
         return a.first != b.first ? a.first < b.first : a.second.waste < b.second.waste;
-    }, __gnu_parallel::balanced_quicksort_tag());
+    });
 
     // Where the columns begin of each node for the current number of rows
     std::vector<uint32_t> begin{0, static_cast<uint32_t>(nr_columns)}, next_begin;
