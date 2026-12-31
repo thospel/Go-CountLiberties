@@ -29,6 +29,7 @@
 
 #include "board_rules.hpp"
 #include "count_groups.hpp"
+#include "general_rule.hpp"
 #include "go_back.hpp"
 #include "look_ahead.hpp"
 #include "relative_prover.hpp"
@@ -184,7 +185,8 @@ class Prover {
     void add_board_column(IsKept const& is_kept);
     void erase_equal_fronts(PackedColumns& columns) const;
     void add_finished(FinishedColumns& finished, PackedColumns& columns) const;
-    void print_progress(char const* part, int width) const;
+    // place says for which part of the board the present columns are
+    void print_progress(std::string const& place) const;
 
     // Make the columns after half_width_ board columns with at most limit_ waste.
     // keeps_before_half also stores the columns after fewer board columns
@@ -215,7 +217,7 @@ class Prover {
     Rows const all_rows_;
     int const budget_, limit_;
     int const waste_bits_, chains_shift_, open_shift_;
-    double const start_ = seconds();
+    double const start_ = seconds(), start_user_ = user_seconds();
 
     // Sorted. Of a column and its upside down version only the lowest is stored
     PackedColumns columns_;
@@ -474,10 +476,10 @@ void Prover<Packed>::add_board_column(IsKept const& is_kept) {
 /* ========================================================================= */
 
 template <class Packed>
-void Prover<Packed>::print_progress(char const* part, int width) const {
+void Prover<Packed>::print_progress(std::string const& place) const {
     if (is_quiet_) return;
-    printf(" %s, width %2d: %11zu columns, %13zu added (%8.2f s, %6.0f MB)\n",
-           part, width, columns_.size(), nr_added_, seconds() - start_, peak_megabytes());
+    printf(" %-28s %11zu columns, %13zu made on the way (%8.2f s, %6.0f MB)\n",
+           (place + ":").c_str(), columns_.size(), nr_added_, seconds() - start_, peak_megabytes());
     fflush(stdout);
 }
 
@@ -492,7 +494,7 @@ void Prover<Packed>::make_first_half_board(bool keeps_before_half) {
             add_first_board_column(is_kept);
         else
             add_board_column(is_kept);
-        print_progress("left part", width);
+        print_progress("left part, width " + std::to_string(width));
         if (keeps_before_half && width < half_width_) before_half_.push_back(columns_);
     }
 }
@@ -505,7 +507,7 @@ void Prover<Packed>::make_half_boards(bool keeps_before_half) {
     for (int width = half_width_; !period_; ++width) {
         if (width > half_width_) {
             add_board_column([&](Column const& column, int) { return column.waste <= limit_; });
-            print_progress("left part", width);
+            print_progress("left part, width " + std::to_string(width));
         }
         for (size_t i = 0; i < half_boards_.size(); ++i)
             if (half_boards_[i] == columns_) period_ = half_boards_.size() - i;
@@ -537,7 +539,7 @@ bool Prover<Packed>::has_narrow_right_side(PackedColumns const& left_columns, Lo
         add_board_column([&](Column const& column, int row) {
             return look_ahead.can_finish(column, row, budget_);
         });
-        print_progress("right part", width);
+        print_progress("right part, board column " + std::to_string(width));
     }
     return std::any_of(columns_.begin(), columns_.end(), [&](Packed packed) {
         Column column = unpack(packed);
@@ -556,7 +558,7 @@ void Prover<Packed>::add_board_column_between(PackedColumns const& left_columns,
     add_board_column([&](Column const& column, int) {
         return column.waste <= budget_ - lowest_right_waste;
     });
-    print_progress("board column between two parts", 1);
+    print_progress("board column between parts");
 }
 
 template <class Packed>
@@ -589,6 +591,12 @@ std::vector<bool> Prover<Packed>::has_wide_right_sides(PackedColumns const& left
 
 template <class Packed>
 bool Prover<Packed>::run() {
+    if (!is_quiet_) {
+        int const nr_threads = omp_get_max_threads();
+        printf("Height = %2d, every width from %d up, %d thread%s\n",
+               height_, first_width(height_), nr_threads, nr_threads == 1 ? "" : "s");
+        fflush(stdout);
+    }
     make_half_boards();
     int const nr_different = half_boards_.size();
 
@@ -612,7 +620,7 @@ bool Prover<Packed>::run() {
             if (has_wide[half_board_index(left)][half_board_index(width - 1 - left)]) is_found = true;
         if (is_found && !finds_equal_) {
             better_widths_.push_back(width);
-            printf("A combination of columns beats the formula on %dx%d. It may be several groups that are counted as one\n",
+            printf("A left and a right part together beat the formula on %dx%d. They may be several groups that are counted as one group\n",
                    width, height_);
         }
         finds_any |= is_found;
@@ -620,8 +628,8 @@ bool Prover<Packed>::run() {
     }
     if (finds_equal_)
         printf(finds_all ?
-               "Height %d: finds the formula for every width from %d up" :
-               "Height %d: PROGRAM ERROR, does not find the formula for every width from %d up",
+               "Height %d: finds as many liberties as the formula for every width from %d up" :
+               "Height %d: PROGRAM ERROR, does not find as many liberties as the formula for every width from %d up",
                height_, first_width(height_));
     else
         printf(finds_any ?
@@ -629,6 +637,8 @@ bool Prover<Packed>::run() {
                "Height %d: PROVEN, no group has more liberties than the formula for any width from %d up",
                height_, first_width(height_));
     printf(" (%.2f s, %.0f MB)\n", seconds() - start_, peak_megabytes());
+    if (!finds_equal_ && !finds_any)
+        printf("  %s (%s)\n", GeneralRule::of_formula(height_, first_width(height_)).text().c_str(), used_time(start_, start_user_).c_str());
     return finds_equal_ ? finds_all : !finds_any;
 }
 
@@ -636,6 +646,7 @@ bool Prover<Packed>::run() {
 
 template <class Packed>
 void Prover<Packed>::go_back_from_all(GoBack<CompleteColumns>& go_back, int width) {
+    if (!is_quiet_) printf(" Looking for a group on %dx%d\n", width, height_);
     make_half_boards(true);
     {
         // The narrow right side
@@ -649,7 +660,7 @@ void Prover<Packed>::go_back_from_all(GoBack<CompleteColumns>& go_back, int widt
             add_board_column([&](Column const& column, int row) {
                 return look_ahead.can_finish(column, row, budget_);
             });
-            print_progress("right part", i + 1);
+            print_progress("right part, board column " + std::to_string(i + 1));
             after_left[i] = columns_;
             left.emplace_back(*this, after_left[i]);
         }
@@ -701,7 +712,7 @@ void Prover<Packed>::show_better(int width) {
             show(best, height_, waste, start_);
             return;
         }
-        printf("No group beats the formula on %dx%d. All combinations were several groups that are counted as one\n",
+        printf("No group beats the formula on %dx%d. Every combination of parts was several groups that are counted as one group\n",
                better_width, height_);
         fflush(stdout);
     }
@@ -737,13 +748,13 @@ static void usage(FILE* file) {
             "                       [--threads <threads>] [--quiet] <height> ...\n"
             "\n"
             "Without --count the program proves for each height that no group has more\n"
-            "liberties than the formula in the README, on any board that is at least as wide as\n"
-            "it is high. If the height is a multiple of 3 widths that are 1\n"
-            "(for an even height 1 or 2) less than the height are also included, and it needs\n"
-            "much less time and memory than for other heights. For other heights it also proves\n"
-            "this for each smaller width that is a multiple of 3, from 6 up. It starts with all\n"
-            "widths that are a multiple of 3, which is fast.\n"
-            "The height must be at least 6.\n"
+            "liberties than the formula in the main README.md, on any board that is at least as\n"
+            "wide as it is high. The height must be at least 6.\n"
+            "If the height is a multiple of 3, the width that is 1 less than the height is also\n"
+            "included, and for an even height the width that is 2 less. These heights need much\n"
+            "less time and memory than other heights.\n"
+            "For other heights smaller widths that are a multiple of 3 are also included, from 6\n"
+            "up. The program starts with all widths that are a multiple of 3, which is fast.\n"
             "\n"
             "  --solution     Also show a group with as many liberties as the formula, on a board\n"
             "                 that is as wide as it is high. If something seems to beat the\n"
@@ -757,8 +768,8 @@ static void usage(FILE* file) {
             "  --less_memory  For heights that are not a multiple of 3: use less memory, but\n"
             "                 take up to twice as long\n"
             "  --list_directory <directory>\n"
-            "                 For heights that are not a multiple of 3: long lists of columns are\n"
-            "                 stored in files in this directory. The files disappear when the\n"
+            "                 For heights that are not a multiple of 3: long intermediate results\n"
+            "                 are stored in files in this directory. The files disappear when the\n"
             "                 program stops. Default is the current directory. With \"\" they stay\n"
             "                 in memory\n"
             "  --count        Find the highest number of liberties that a group can have, for each\n"
@@ -965,6 +976,11 @@ int main(int argc, char** argv) {
     if (counts_groups)
         return count_groups(CountOptions{static_cast<int>(solution_width), shows_solution != 0,
                                          must_cover != 0, is_quiet != 0}, argv + optind, argv + argc);
+    if (!is_quiet)
+        printf("git revision %s, parent %s\n"
+               "Looks for a left and a right part of a board that together %s the formula. "
+               "A column is one way such a part can end:\n",
+               current_revision, parent_revision, finds_equal ? "have as many liberties as" : "beat");
     bool is_proven = true;
     for (int i = optind; i < argc; ++i) {
         char* end;
