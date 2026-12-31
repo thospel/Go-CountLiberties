@@ -21,6 +21,7 @@
 #include "board_rules.hpp"
 #include "contact_look_ahead.hpp"
 #include "covered_columns.hpp"
+#include "go_back.hpp"
 #include "lowest_sum.hpp"
 #include "packed_columns.hpp"
 #include "part_matcher.hpp"
@@ -29,13 +30,44 @@
 template <class Packed>
 class RelativeProver {
   public:
-    // finds_equal: look for groups with as many liberties as the formula
+    // Which groups are looked for
+    struct Search {
+        int first_width;
+        bool only_multiples_of_3;
+        // As many liberties as the formula, instead of more
+        bool finds_equal;
+        // For lowest_sum() of left parts. The limit for right parts follows from it,
+        // or is the same for groups that are cut in the middle
+        int limit;
+        bool cuts_in_middle;
+    };
+    // Every width from the height up
+    static Search all_widths(int height, bool finds_equal) {
+        return Search{height, false, finds_equal, highest_budget(height, false, finds_equal) + 2, false};
+    }
+    // Every width from 6 up that is a multiple of 3
+    static Search multiples_of_3(int height, bool finds_equal) {
+        return Search{6, true, finds_equal, highest_budget(height, true, finds_equal) + 2, false};
+    }
+    // Only for show_group(). With a low limit it is fast, but it can miss groups
+    static Search cut_in_middle(int width, bool finds_equal, int limit) {
+        return Search{width, width % 3 == 0, finds_equal, limit, true};
+    }
+
     // uses_less_memory: takes more time
-    RelativeProver(int height, bool finds_equal, bool uses_less_memory, bool is_quiet, std::string const& list_directory);
+    RelativeProver(int height, Search const& search, bool uses_less_memory, bool is_quiet, std::string const& list_directory);
     // False if some combination of columns beats the formula
     bool run();
+    // Shows a real group with the first width of the search. False if it finds none
+    bool show_group();
 
     static int first_height() { return 7; }
+    // For a group that beats the formula, or has equally many liberties: the highest
+    // relative waste on a board of this width
+    static int budget(int height, int width, bool finds_equal) {
+        int const residue = width % 3;
+        return (residue == 0 ? -1 : residue == 1 && height % 3 == 1 ? height - 4 : height - 3) + 3 * finds_equal;
+    }
 
   private:
     friend struct RelativeProverTest;
@@ -60,18 +92,37 @@ class RelativeProver {
         std::vector<size_t> begin_slices;
     };
 
+    // A list for GoBack, with the total waste
+    class CompleteColumns {
+      public:
+        CompleteColumns(ColumnFormat<Packed> const& format, List const& list, int nr_board_columns) :
+            format_{&format}, list_{&list}, nr_board_columns_{nr_board_columns} {}
+        size_t nr_parts() const { return list_->nr_slices(); }
+        template <class Function>
+        void read_part(size_t part, Function const& f) const {
+            list_->read_slice(part, [&](Packed packed) {
+                Column column = format_->unpack(packed);
+                column.waste += nr_board_columns_;
+                f(column);
+            });
+        }
+
+      private:
+        ColumnFormat<Packed> const* format_;
+        List const* list_;
+        int nr_board_columns_;
+    };
+
     // Which new columns stay, for each of the lists that are made
     class WithinLimitFilter;
     class LeftFilter;
     class RightFilter;
     class JoiningFilter;
 
-    // For a group that beats the formula, or has equally many liberties: the highest
-    // relative waste on a board of this width
-    int budget(int width) const {
-        int const residue = width % 3;
-        return (residue == 0 ? -1 : residue == 1 && height_ % 3 == 1 ? height_ - 4 : height_ - 3) + 3 * finds_equal_;
+    static int highest_budget(int height, bool only_multiples_of_3, bool finds_equal) {
+        return only_multiples_of_3 ? budget(height, 3, finds_equal) : budget(height, 2, finds_equal);
     }
+    int budget(int width) const { return budget(height_, width, search_.finds_equal); }
     // The number the limits are for: 2 times the relative waste plus 2 times the
     // number of chains minus the number of series of stones. This is the lowest that
     // is still possible after nr_more board columns more than this one
@@ -96,8 +147,8 @@ class RelativeProver {
     }
 
     // Add a board column to the columns in the list, and to their upside down
-    // versions. Calls use(columns) for sorted parts of the result. Between these
-    // parts there may be equal and covered columns
+    // versions. Calls use(columns) for sorted parts of the result, until that returns
+    // false. Between these parts there may be equal and covered columns
     template <class Filter, class Use>
     void add_board_column(List const& list, bool is_first_board_column, Filter& filter, Use const& use);
     // The complete result as one list
@@ -112,15 +163,26 @@ class RelativeProver {
     // Without the covered columns
     List without_covered(List const& list) const;
 
-    void make_left_parts();
+    // Until they repeat, or there are more than most_width board columns. Lists that
+    // are only needed for the next one are emptied if keeps_all is false
+    void make_left_parts(int most_width, bool keeps_all);
     void make_right_parts();
+    // The lists after each of the last board columns of this right part
+    std::vector<List> add_last_board_columns(int width);
     // All right parts that can be put against a left part from one list, with their
     // waste relative to budget_
     PackedColumns gather_right_parts(std::map<int, int> const& budgets_by_right_index) const;
     // Groups that can use the same left columns are close to each other
     std::vector<RightGroup<Packed>> group_right_parts(PackedColumns const& right_parts) const;
-    // The lowest total waste. INFINITE if that is more than budget_
-    int join(List const& left, PackedColumns&& right_parts, std::string const& name);
+    // Adds the board columns between the list and the right parts. Calls
+    // use(between, columns, right_tree) for parts of the result, until that returns
+    // false. between is the list before the last board column
+    template <class Use>
+    void join(List const& left, PackedColumns&& right_parts, std::string const& name, Use const& use);
+    // Calls use(packed) for each of the sorted columns that fits against some right
+    // part, until that returns false. The result is false if it was stopped
+    template <class Use>
+    bool find_fitting(PackedColumns const& columns, RowTree const& right_tree, Use const& use) const;
     // Where the list for this number of board columns is
     int left_index(int nr_board_columns) const;
     int right_index(int nr_board_columns) const;
@@ -129,7 +191,8 @@ class RelativeProver {
     void print_progress(std::string const& what, size_t nr_columns) const;
 
     int const height_;
-    bool const finds_equal_, uses_less_memory_, is_quiet_;
+    Search const search_;
+    bool const uses_less_memory_, is_quiet_;
     // Of a longer list this many columns are used at once
     size_t const columns_at_once_;
     double const start_ = seconds();
@@ -155,19 +218,20 @@ template <class Packed>
 int const RelativeProver<Packed>::NR_AHEAD;
 
 template <class Packed>
-RelativeProver<Packed>::RelativeProver(int height, bool finds_equal, bool uses_less_memory, bool is_quiet,
+RelativeProver<Packed>::RelativeProver(int height, Search const& search, bool uses_less_memory, bool is_quiet,
                                        std::string const& list_directory) :
     height_{height},
-    finds_equal_{finds_equal},
+    search_(search),
     uses_less_memory_{uses_less_memory},
     is_quiet_{is_quiet},
     columns_at_once_{uses_less_memory ? 250000U : 500000U},
     format_{height},
     directory_{list_directory},
     covered_columns_{format_},
-    budget_{height - 3 + 3 * finds_equal},
-    limit_{budget_ + 2},
-    right_limit_{2 * budget_ + 1 - limit_},
+    budget_{search.cuts_in_middle ? budget(search.first_width) :
+            highest_budget(height, search.only_multiples_of_3, search.finds_equal)},
+    limit_{search.limit},
+    right_limit_{search.cuts_in_middle ? limit_ : 2 * budget_ + 1 - limit_},
     ahead_{height, NR_AHEAD, NR_STRIPS, true},
     ahead_without_chains_{height, NR_AHEAD, NR_STRIPS, false}
 {
@@ -368,7 +432,7 @@ void RelativeProver<Packed>::add_board_column(List const& list, bool is_first_bo
             columns[i] = std::min(finished, format_.upside_down(finished));
         }
         format_.sort_and_merge(columns);
-        use(columns);
+        if (!use(columns)) return;
         begin = end;
         nr_done += nr_columns;
         if (!is_quiet_ && seconds() > next_message) {
@@ -387,6 +451,7 @@ auto RelativeProver<Packed>::add_board_column(List const& list, bool is_first_bo
     add_board_column(list, is_first_board_column, filter, [&](PackedColumns const& columns) {
         made.all.append(columns);
         made.begin_slices.push_back(made.all.nr_slices());
+        return true;
     });
     return merge(std::move(made));
 }
@@ -562,18 +627,19 @@ void RelativeProver<Packed>::print_progress(std::string const& what, size_t nr_c
 }
 
 template <class Packed>
-void RelativeProver<Packed>::make_left_parts() {
+void RelativeProver<Packed>::make_left_parts(int most_width, bool keeps_all) {
     // Joining starts with at least this number of board columns
-    int const first_needed = (height_ + 1) / 2 - NR_AHEAD;
+    int const first_needed = (search_.first_width + 1) / 2 - NR_AHEAD;
     left_parts_.push_back(empty_board());
     right_starts_.push_back(empty_board());
     LeftFilter filter(*this);
-    while (!period_) {
+    int first_kept = 1;
+    while (!period_ && static_cast<int>(left_parts_.size()) <= most_width) {
         int const width = left_parts_.size();
         doing_ = "left part, width " + std::to_string(width);
         List list = add_board_column(left_parts_.back(), width == 1, filter);
         print_progress(doing_, list.size());
-        for (int earlier = 1; earlier < width; ++earlier)
+        for (int earlier = first_kept; earlier < width; ++earlier)
             if (left_parts_[earlier].is_equal(list)) period_ = width - earlier;
 
         List starts = empty_list();
@@ -590,15 +656,17 @@ void RelativeProver<Packed>::make_left_parts() {
         right_starts_.push_back(std::move(starts));
         left_parts_.push_back(std::move(list));
         int const not_needed = width - 2;
-        if (not_needed > 0 && not_needed < first_needed) left_parts_[not_needed] = empty_list();
+        if (!keeps_all && not_needed > 0 && not_needed < first_needed) {
+            left_parts_[not_needed] = empty_list();
+            first_kept = not_needed + 1;
+        }
     }
-    if (period_ % 3) throw std::logic_error("The left parts don't repeat after a multiple of 3 board columns");
 }
 
 template <class Packed>
 int RelativeProver<Packed>::left_index(int nr_board_columns) const {
     int const last = left_parts_.size() - 1;
-    while (nr_board_columns >= last) nr_board_columns -= period_;
+    while (period_ && nr_board_columns >= last) nr_board_columns -= period_;
     return nr_board_columns;
 }
 
@@ -608,17 +676,24 @@ int RelativeProver<Packed>::right_index(int nr_board_columns) const {
 }
 
 template <class Packed>
+auto RelativeProver<Packed>::add_last_board_columns(int width) -> std::vector<List> {
+    int const nr_added = std::min(width, NR_AHEAD);
+    std::vector<List> lists;
+    for (int i = 0; i < nr_added; ++i) {
+        RightFilter filter(*this, nr_added - 1 - i);
+        lists.push_back(add_board_column(i ? lists.back() : right_starts_[left_index(width - nr_added)],
+                                         width - nr_added + i == 0, filter));
+    }
+    return lists;
+}
+
+template <class Packed>
 void RelativeProver<Packed>::make_right_parts() {
     right_parts_.push_back(empty_list());
     size_t nr_columns = 0;
     int const last = left_parts_.size() - 1;
     for (int width = 1; width < last + NR_AHEAD; ++width) {
-        int const nr_added = std::min(width, NR_AHEAD);
-        List list = empty_list();
-        for (int i = 0; i < nr_added; ++i) {
-            RightFilter filter(*this, nr_added - 1 - i);
-            list = add_board_column(i ? list : right_starts_[width - nr_added], width - nr_added + i == 0, filter);
-        }
+        List list = std::move(add_last_board_columns(width).back());
         nr_columns += list.size();
         right_parts_.push_back(std::move(list));
     }
@@ -679,21 +754,23 @@ auto RelativeProver<Packed>::group_right_parts(PackedColumns const& right_parts)
 }
 
 template <class Packed>
-int RelativeProver<Packed>::join(List const& left, PackedColumns&& right_parts, std::string const& name) {
+template <class Use>
+void RelativeProver<Packed>::join(List const& left, PackedColumns&& right_parts, std::string const& name, Use const& use) {
     std::vector<RightGroup<Packed>> groups = group_right_parts(right_parts);
     PackedColumns().swap(right_parts);
-    if (groups.empty()) return INFINITE;
+    if (groups.empty() || !left.size()) return;
 
     doing_ = name + ", board column 1 of 2";
     WithinLimitFilter first_filter(*this);
     List const between = add_board_column(left, false, first_filter);
     print_progress(doing_, between.size());
+    if (!between.size()) return;
 
     size_t const nr_at_once = uses_less_memory_ ? NR_GROUPS_IN_PORTION : groups.size();
     size_t const nr_portions = (groups.size() + nr_at_once - 1) / nr_at_once;
-    int lowest = INFINITE;
+    bool is_stopped = false;
     size_t nr_joined = 0;
-    for (size_t portion = 0; portion < nr_portions; ++portion) {
+    for (size_t portion = 0; portion < nr_portions && !is_stopped; ++portion) {
         doing_ = name + ", board column 2 of 2";
         if (nr_portions > 1) doing_ += ", portion " + std::to_string(portion + 1) + " of " + std::to_string(nr_portions);
         std::vector<RightGroup<Packed>> together;
@@ -707,27 +784,40 @@ int RelativeProver<Packed>::join(List const& left, PackedColumns&& right_parts, 
         PackedColumns().swap(right_columns);
         JoiningFilter last_filter(look_ahead);
         add_board_column(between, false, last_filter, [&](PackedColumns const& columns) {
-            RowTree const left_tree(format_, columns, false);
-            lowest = std::min(lowest, PartMatcher(height_, left_tree, right_tree, budget_).find_lowest_waste());
             nr_joined += columns.size();
+            is_stopped = !use(between, columns, right_tree);
+            return !is_stopped;
         });
     }
     print_progress(name + ", board column 2 of 2" +
                    (nr_portions > 1 ? ", " + std::to_string(nr_portions) + " portions" : ""), nr_joined);
-    return lowest;
+}
+
+template <class Packed>
+template <class Use>
+bool RelativeProver<Packed>::find_fitting(PackedColumns const& columns, RowTree const& right_tree, Use const& use) const {
+    if (PartMatcher(height_, RowTree(format_, columns, false), right_tree, budget_).find_lowest_waste() == INFINITE) return true;
+    if (columns.size() == 1) return use(columns[0]);
+    auto const middle = columns.begin() + columns.size() / 2;
+    return find_fitting(PackedColumns(columns.begin(), middle), right_tree, use) &&
+        find_fitting(PackedColumns(middle, columns.end()), right_tree, use);
 }
 
 template <class Packed>
 int RelativeProver<Packed>::find_lowest_waste(int width_residue) {
     // From here on all combinations of lists repeat
-    int const last = left_parts_.size() - 1, most_width = height_ + last + 2 * period_ + NR_AHEAD;
+    int const first_width = search_.first_width;
+    int const last = left_parts_.size() - 1, most_width = first_width + last + 2 * period_ + NR_AHEAD;
     // Index is the place of the left list, then of the right list
     std::map<int, std::map<int, int>> budgets;
-    for (int left_width = (height_ + 1) / 2; left_width <= most_width; ++left_width)
-        for (int right_width = std::max(0, height_ - left_width); right_width < left_width; ++right_width) {
+    for (int left_width = (first_width + 1) / 2; left_width <= most_width; ++left_width)
+        for (int right_width = std::max(0, first_width - left_width); right_width < left_width; ++right_width) {
             int const width = left_width + right_width;
             if (width_residue >= 0 && width % 3 != width_residue) continue;
-            auto const inserted = budgets[left_index(left_width - NR_AHEAD)].emplace(right_index(right_width), budget(width));
+            int const left = left_index(left_width - NR_AHEAD), right = right_index(right_width);
+            // Without a right part the edge of the board takes its place
+            if (!left_parts_[left].size() || (right > 0 && !right_parts_[right].size())) continue;
+            auto const inserted = budgets[left].emplace(right, budget(width));
             if (inserted.first->second != budget(width))
                 throw std::logic_error("The same lists are used for widths with a different budget");
         }
@@ -739,8 +829,12 @@ int RelativeProver<Packed>::find_lowest_waste(int width_residue) {
         if (edge != left.second.end() &&
             !std::binary_search(right_parts.begin(), right_parts.end(), format_.pack(Column{0, 0, 0, false, budget_ - edge->second})))
             throw std::logic_error("The right edge of the board is missing");
-        lowest = std::min(lowest, join(left_parts_[left.first], std::move(right_parts),
-                                       "joining after width " + std::to_string(left.first)));
+        join(left_parts_[left.first], std::move(right_parts), "joining after width " + std::to_string(left.first),
+             [&](List const&, PackedColumns const& columns, RowTree const& right_tree) {
+                 RowTree const left_tree(format_, columns, false);
+                 lowest = std::min(lowest, PartMatcher(height_, left_tree, right_tree, budget_).find_lowest_waste());
+                 return true;
+             });
     }
     return lowest;
 }
@@ -752,25 +846,75 @@ bool RelativeProver<Packed>::run() {
                limit_, right_limit_, seconds() - start_, peak_megabytes());
         fflush(stdout);
     }
-    make_left_parts();
+    make_left_parts(INT_MAX, false);
+    // If nothing is left it stays that way
+    if (period_ % 3 && left_parts_.back().size()) throw std::logic_error("The left parts don't repeat after a multiple of 3 board columns");
     make_right_parts();
+    char const* const which_widths = search_.only_multiples_of_3 ? " that is a multiple of 3" : "";
     bool is_expected = true;
-    if (finds_equal_) {
-        for (int residue = 0; residue < 3; ++residue) is_expected &= find_lowest_waste(residue) == budget_;
+    if (search_.finds_equal) {
+        for (int residue = 0; residue < (search_.only_multiples_of_3 ? 1 : 3); ++residue)
+            is_expected &= find_lowest_waste(residue) == budget_;
         printf(is_expected ?
-               "Height %d: finds the formula for every width from %d up" :
-               "Height %d: PROGRAM ERROR, does not find the formula for every width from %d up",
-               height_, height_);
+               "Height %d: finds the formula for every width from %d up%s" :
+               "Height %d: PROGRAM ERROR, does not find the formula for every width from %d up%s",
+               height_, search_.first_width, which_widths);
     } else {
-        is_expected = find_lowest_waste(-1) == INFINITE;
+        is_expected = find_lowest_waste(search_.only_multiples_of_3 ? 0 : -1) == INFINITE;
         printf(is_expected ?
-               "Height %d: PROVEN, no group has more liberties than the formula for any width from %d up" :
-               "Height %d: NOT PROVEN for every width from %d up. A combination of columns beats the formula. "
+               "Height %d: PROVEN, no group has more liberties than the formula for any width from %d up%s" :
+               "Height %d: NOT PROVEN for every width from %d up%s. A combination of columns beats the formula. "
                "It may be several groups that are counted as one",
-               height_, height_);
+               height_, search_.first_width, which_widths);
     }
     printf(" (%.2f s, %.0f MB)\n", seconds() - start_, peak_megabytes());
     return is_expected;
+}
+
+// See "Going back" and "Showing a group" in README.md
+template <class Packed>
+bool RelativeProver<Packed>::show_group() {
+    int const width = search_.first_width, right_width = width / 2, left_width = width - right_width;
+    if (!is_quiet_) {
+        printf(" Looking for a group on %dx%d, limit for both halves: %d\n", width, height_, limit_);
+        fflush(stdout);
+    }
+    make_left_parts(left_width - NR_AHEAD, true);
+    std::vector<List> last_right = add_last_board_columns(right_width);
+    std::vector<CompleteColumns> left, turned_right;
+    for (int i = 1; i <= left_width - NR_AHEAD; ++i) left.emplace_back(format_, left_parts_[left_index(i)], i);
+    for (int i = 1; i <= right_width - NR_AHEAD; ++i) turned_right.emplace_back(format_, left_parts_[left_index(i)], i);
+    for (List const& list: last_right) turned_right.emplace_back(format_, list, turned_right.size() + 1);
+
+    PackedColumns right_parts;
+    for (Packed packed: last_right.back().read_all()) {
+        right_parts.push_back(packed);
+        right_parts.push_back(format_.upside_down(packed));
+    }
+    format_.sort_and_merge(right_parts);
+
+    Stones group;
+    int waste = 0;
+    GoBack<CompleteColumns> go_back(height_, budget_ + width, [&](Stones const& stones, int found_waste) {
+        group = stones;
+        waste = found_waste;
+        return -1;
+    });
+    join(left_parts_[left_index(left_width - NR_AHEAD)], std::move(right_parts), "joining both halves",
+         [&](List const& between, PackedColumns const& columns, RowTree const& right_tree) {
+             return find_fitting(columns, right_tree, [&](Packed packed) {
+                 List fitting = empty_list();
+                 fitting.append(PackedColumns(1, packed));
+                 std::vector<CompleteColumns> complete_left = left;
+                 complete_left.emplace_back(format_, between, left_width - 1);
+                 complete_left.emplace_back(format_, fitting, left_width);
+                 return go_back.search(complete_left, turned_right);
+             });
+         });
+    if (group.empty()) return false;
+    if (search_.finds_equal && waste < budget_ + width) throw std::logic_error("A group beats the formula, but the proof did not find it");
+    show(group, height_, waste, start_);
+    return true;
 }
 
 #endif /* RELATIVE_PROVER_HPP */
