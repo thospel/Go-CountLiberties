@@ -575,6 +575,8 @@ Since running the program for all heights up to 24 agrees with these formulas th
 
 My hypothesis is that these cases are optimal for all board sizes. This is **proven** for every board by [PROOF.md](prove_liberties/PROOF.md), a proof for human readers with pictures. The same proof is also verified in [Lean 4](lean/README.md). For `m ≤ 3` running the program is a proof too, since that proves its result for all widths.
 
+Usually many groups have the highest number of liberties. On a `19 x 19` board there are 2,955,604,041,320 of them, all with 229 liberties. [prove_liberties](prove_liberties/README.md#counting-the-best-groups) counts these groups for heights up to 24 if there is enough memory, and can show a random one.
+
 In graph theory this result gives the size of the smallest connected dominating set of the `m x n` grid graph: `m*n` minus the highest number of liberties. [PROOF.md](prove_liberties/PROOF.md#the-theorem-in-graph-theory) explains why.
 
 A sample implementation in [perl][perl]:
