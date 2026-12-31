@@ -10,6 +10,10 @@
 // between 2 fronts with a stone, the sum never goes down by more than 3. It does
 // not matter how the table was found.
 //
+// With the same table it checks lemma 19: the sum after the first board column with a
+// stone is at least 1 - V(front). So the sum is at least 1 there, and after every later
+// front with a stone.
+//
 // A front is read row by row from the top. Each line of the table is a node: the
 // next node if the next point is a liberty, an open point or a stone, and V if
 // the front ends there ("-" if V is not known). The first line is the start.
@@ -34,7 +38,7 @@ struct Node {
     int next[3];
     int lowest_change;
 };
-static int const UNKNOWN_CHANGE = INT_MIN, LOWEST = -3;
+static int const UNKNOWN_CHANGE = INT_MIN, LOWEST = -3, LOWEST_SUM = 1;
 
 static std::vector<Node> read_table(std::string const& file_name) {
     std::ifstream file(file_name);
@@ -88,6 +92,60 @@ static bool can_be_neighbours(Point a, Point b) {
     return !(a == OPEN && b == STONE) && !(a == STONE && b == OPEN);
 }
 
+static BoardRow next_row(BoardRow row) { return row == TOP ? SECOND : row == SECOND_LAST ? LAST : MIDDLE; }
+
+// The lowest sum plus V of the front, after the first board column with a stone. That
+// is either the first one of the board, with left == OUTSIDE_BOARD, or the second one,
+// with left == OPEN
+static int lowest_start(std::vector<Node> const& nodes, Point left) {
+    // Before a point is added: its row, the number of rows until this one modulo 3, the
+    // node of the front until 2 rows above it, the point above, and if there is a stone
+    typedef std::tuple<BoardRow, int, int, Point, bool> Start;
+    std::map<Start, int> lowest;
+    std::deque<Start> to_do;
+    auto add = [&](Start const& start, int sum) {
+        auto const inserted = lowest.emplace(start, sum);
+        if (!inserted.second) {
+            if (inserted.first->second <= sum) return;
+            inserted.first->second = sum;
+        }
+        if (sum < -1000) throw std::runtime_error("The sum has no limit");
+        to_do.push_back(start);
+    };
+    // The relative waste is -1 after each board column without waste
+    add(Start{TOP, 1, 0, OUTSIDE_BOARD, false}, left == OPEN ? -4 : -2);
+    int lowest_result = INT_MAX;
+    while (!to_do.empty()) {
+        Start const start = to_do.front();
+        to_do.pop_front();
+        int const sum = lowest.at(start);
+        BoardRow row;
+        int nr_rows, node;
+        Point above;
+        bool has_stone;
+        std::tie(row, nr_rows, node, above, has_stone) = start;
+        add_point_in_strip(SOME_HEIGHT, SOME_ROW[row], left, above, false, false,
+                           [&](int waste, int new_chains, Point new_point) {
+            int const after = sum + 2 * waste + 2 * new_chains - (new_point == STONE && above != STONE);
+            Point const point_above = above == OPEN && new_point == STONE ? LIBERTY : above;
+            int const new_node = above == OUTSIDE_BOARD ? node : nodes[node].next[point_above];
+            bool const new_has_stone = has_stone || new_point == STONE;
+            if (row == LAST) {
+                if (nr_rows == 0 || !new_has_stone) return;
+                int const change = nodes[nodes[new_node].next[new_point]].lowest_change;
+                if (change == UNKNOWN_CHANGE) throw std::runtime_error("A front that is not in the table");
+                lowest_result = std::min(lowest_result, after + change);
+                return;
+            }
+            BoardRow const next = next_row(row);
+            add(Start{next, (nr_rows + 1) % 3, new_node, new_point, new_has_stone}, after);
+            if (next == MIDDLE) add(Start{SECOND_LAST, (nr_rows + 1) % 3, new_node, new_point, new_has_stone}, after);
+        });
+    }
+    if (lowest_result == INT_MAX) throw std::runtime_error("No front was completed");
+    return lowest_result;
+}
+
 int main(int argc, char** argv) {
     try {
         std::vector<Node> const nodes = read_table(argc > 1 ? argv[1] : "lowest_change.txt");
@@ -138,8 +196,7 @@ int main(int argc, char** argv) {
                     Situation next{MIDDLE, (now.nr_rows + 1) % 3, nodes[now.old_node].next[below_left], new_node, below_left,
                                    new_point, new_point == STONE && now.left == STONE && has_stone_below_left,
                                    now.old_has_stone || has_stone_below_left, new_has_stone};
-                    if (now.row == TOP) next.row = SECOND;
-                    if (now.row == SECOND_LAST) next.row = LAST;
+                    next.row = next_row(now.row);
                     add(next, after);
                     if (next.row == MIDDLE) {
                         next.row = SECOND_LAST;
@@ -152,6 +209,10 @@ int main(int argc, char** argv) {
                nodes.size(), lowest.size(), nr_ends, nr_wrong, nr_exact);
         if (nr_wrong || !nr_ends) return EXIT_FAILURE;
         printf("The sum never goes down by more than %d, for every height from 4 that is not a multiple of 3\n", -LOWEST);
+        int const first = lowest_start(nodes, OUTSIDE_BOARD), second = lowest_start(nodes, OPEN);
+        printf("Lowest sum plus V if the first stones are in board column 1: %d, in board column 2: %d\n", first, second);
+        if (std::min(first, second) < LOWEST_SUM) return EXIT_FAILURE;
+        printf("The sum is always at least %d after a board column with a stone, for the same heights\n", LOWEST_SUM);
         return EXIT_SUCCESS;
     } catch (std::exception const& e) {
         fprintf(stderr, "%s\n", e.what());
