@@ -6,11 +6,10 @@ This program proves, for one board height, that no group on any board of that he
     ./prove_liberties 18
     make test
 
-It can also look for better groups in another way, count the groups that have the most liberties, and show one of them. See [Counting the best groups](#counting-the-best-groups).
+With `--count` it finds the highest number of liberties without using the formula, counts the groups that have as many, and can show one of them. See [Counting the best groups](#counting-the-best-groups).
 
-    ./prove_liberties look 18
-    ./prove_liberties count 19
-    ./prove_liberties show --cover --width 20 19
+    ./prove_liberties --count 19
+    ./prove_liberties --count --cover --solution --width 20 19
 
 **[PROOF.md](PROOF.md) is a single proof of the formula for every board**, that can be read on its own. It also shows that the formula is reached. It needs no tables and no program. `make check_single_proof` looks for mistakes in it on small boards and on random groups. The proof has been checked independently and no mistakes were found. The directory [lean](../lean/README.md) has the same proof in Lean 4, where a computer checks every step.
 
@@ -106,16 +105,20 @@ That a group with as many liberties as the formula exists is shown by the patter
 
 # Counting the best groups
 
-The actions `look`, `show` and `count` use one search, for heights from 1 to 24. This search knows which stones are connected, so everything it finds is a real group. It does not assume that the formula is right.
+The option `--count` uses a search for heights from 1 to 24. This search knows which stones are connected, so everything it finds is a real group.
 
-- `count` gives the highest number of liberties and the number of groups that have as many, for width 1, 2, 3 and so on. Groups that are the same after turning or mirroring the board are counted separately. It continues until it has done the square board and has found a rule for every wider board. `--width` stops it at that width.
-- `show` shows a random one of these groups. Each has the same chance. The board is square, or has the width of `--width`.
-- `look` only looks for groups with more liberties than the formula. If there are none, that is a proof of the formula for this height and every width.
+For width 1, 2, 3 and so on it gives the highest number of liberties and the number of groups that have as many. Groups that are the same after turning or mirroring the board are counted separately. It continues until it has done the square board and has found a rule for the number of liberties on every wider board. It does not assume that the formula is right. So if the numbers of liberties are those of the formula, that is a proof of the formula for this height and every width.
 
-With `--cover` the actions `count` and `show` only use groups that *cover* the board: every empty point is a liberty.
+It can be combined with
 
-    $ ./prove_liberties count 7
-    git revision b99a8de27029335ec1f9d68b86e25c7fdde49afd, parent b6e8da6085dad61553110518fb4a9ed1de54fca6
+- `--width` to stop after that width;
+- `--solution` to also show a random one of the best groups, on the square board or with the width of `--width`. Each of them has the same chance;
+- `--cover` to only use groups that *cover* the board: every empty point is a liberty.
+
+For example:
+
+    $ ./prove_liberties --count 7
+    git revision 35d0b9013ce835f02ccc70e56ff3069f801b1e24, parent b6e8da6085dad61553110518fb4a9ed1de54fca6
     Height =  7, 7x7 will be in [29, 33], 4 threads
      width  1:   2,                   15 groups (   0.0 s,        45 columns,     4396 KiB)
      width  2:   7,                   18 groups (   0.0 s,        21 columns,     4396 KiB)
@@ -152,7 +155,7 @@ These are the numbers for square boards:
 | 19x19 | 229 | 2,955,604,041,320 | 452,298,914,640 | 14 s | 1.7 GB |
 | 20x20 | 254 | 356,053,501,796,272 | 54,765,931,337,248 | 32 s | 4.4 GB |
 
-(4 cores of a 2.1 GHz Xeon. The time and memory are for `count`, which also does all smaller widths and at least 1 larger one.) Almost all memory is for the [limits](#the-limits). It grows about 2.5 times for every next height.
+(4 cores of a 2.1 GHz Xeon. The time and memory are for `--count`, which also does all smaller widths and at least 1 larger one.) Almost all memory is for the [limits](#the-limits). It grows about 2.5 times for every next height.
 
 ## The search
 
@@ -170,7 +173,7 @@ At the right edge the waste is known. The groups with the lowest waste have the 
 
 ## The limits
 
-A column is only interesting if some way to add points leads to a group with at least as many liberties as the formula, on a board of some width. (For `look`: more than the formula.) Such groups exist, since the patterns in the main README reach the formula. Lemma 1 gives the highest waste such a group can have. So a column can be dropped if its waste plus the lowest waste of all points that can still be added is higher than that.
+A column is only interesting if some way to add points leads to a group with at least as many liberties as the formula, on a board of some width. Such groups exist, since the patterns in the main README reach the formula. Lemma 1 gives the highest waste such a group can have. So a column can be dropped if its waste plus the lowest waste of all points that can still be added is higher than that.
 
 **Waste of the loops.** Take a column with `k` chains, or `k = 1` if the group is finished. Look at the stones that are added after it until the group is complete. Such a stone can have a stone at its left, above it, at both sides, or at none of them. Let
 
@@ -193,7 +196,7 @@ So if all added stones waste 1 for each of the `N` stones, `-1` for a stone of t
 
 ## Checks
 
-`test_group_search` compares the numbers with trying every group, on all boards up to 8x8 with at most 25 points. For height 1 it compares them with a formula. On larger boards it checks that they stay the same if the board is turned and if the limits are higher. It also checks that `show` finds every best group equally often.
+`test_group_search` compares the numbers with trying every group, on all boards up to 8x8 with at most 25 points. For height 1 it compares them with a formula. On larger boards it checks that they stay the same if the board is turned and if the limits are higher. It also checks that every best group is found equally often.
 
 # The proof
 

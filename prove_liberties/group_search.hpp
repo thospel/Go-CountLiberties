@@ -165,14 +165,15 @@ class GroupSearch {
     // The number of board columns so far
     int width() const { return width_; }
     size_t nr_columns() const { return columns_.size(); }
-    // The best groups on a board with this many board columns
-    BestGroups best_groups() const;
+    // The best groups on a board of this width. That is the number of board columns so
+    // far, or with remembers_columns any lower number
+    BestGroups best_groups(int width) const;
     // The earlier width after which the columns were the same as after this one, so
     // everything repeats from there. 0 if there is none. Only without last width
     int same_as_width();
-    // A random one of the best groups. Each has the same chance
+    // A random one of these best groups. Each has the same chance
     template <class Random>
-    Stones random_best_group(Random& random) const;
+    Stones random_best_group(int width, Random& random) const;
 
   private:
     struct CountedColumn {
@@ -185,6 +186,9 @@ class GroupSearch {
     typedef std::vector<CountedColumn> CountedColumns;
 
     static void add_equal_columns(CountedColumns& columns);
+    CountedColumns const& columns_after(int width) const {
+        return width == width_ ? columns_ : earlier_columns_.at(width);
+    }
     ChainColumn::Packed lowest_version(ChainColumn::Packed packed) const {
         return std::min(packed, ChainColumn(packed).upside_down(height_).pack());
     }
@@ -275,10 +279,10 @@ inline int GroupSearch::waste_at_edge(ChainColumn const& column) const {
     return waste;
 }
 
-inline GroupSearch::BestGroups GroupSearch::best_groups() const {
+inline GroupSearch::BestGroups GroupSearch::best_groups(int width) const {
     int lowest = INFINITE;
     GroupCount count = 0;
-    for (auto const& counted: columns_) {
+    for (auto const& counted: columns_after(width)) {
         int const waste = waste_at_edge(ChainColumn(counted.column));
         if (waste == INFINITE || waste > lowest) continue;
         if (waste < lowest) count = 0;
@@ -286,9 +290,9 @@ inline GroupSearch::BestGroups GroupSearch::best_groups() const {
         count = add_counts(count, counted.count);
     }
     // Lemma 1 in README.md
-    int const liberties = lowest == INFINITE ? -1 : (2 * height_ * width_ + 2 - lowest) / 3;
+    int const liberties = lowest == INFINITE ? -1 : (2 * height_ * width + 2 - lowest) / 3;
     // Columns can be left that are only useful for wider boards
-    if (liberties < limits_.wanted_liberties(width_)) return BestGroups{-1, 0};
+    if (liberties < limits_.wanted_liberties(width)) return BestGroups{-1, 0};
     return BestGroups{liberties, count};
 }
 
@@ -308,7 +312,7 @@ inline int GroupSearch::same_as_width() {
 /* ========================================================================= */
 
 template <class Random>
-Stones GroupSearch::random_best_group(Random& random) const {
+Stones GroupSearch::random_best_group(int width, Random& random) const {
     // Something to choose from, and how many groups it stands for
     struct Choice { ChainColumn column; GroupCount count; };
     auto choose = [&](std::vector<Choice> const& choices) {
@@ -334,15 +338,15 @@ Stones GroupSearch::random_best_group(Random& random) const {
         if (!is_symmetric) f(upside_down, count);
     };
 
-    int const lowest_waste = waste_of_liberties(height_, width_, best_groups().liberties);
+    int const lowest_waste = waste_of_liberties(height_, width, best_groups(width).liberties);
     std::vector<Choice> choices;
-    for (auto const& counted: columns_)
+    for (auto const& counted: columns_after(width))
         both_versions(counted, [&](ChainColumn const& column, GroupCount count) {
             if (waste_at_edge(column) == lowest_waste) choices.push_back(Choice{column, count});
         });
     ChainColumn column = choose(choices);
-    Stones stones(width_);
-    for (int x = width_ - 1; x >= 0; --x) {
+    Stones stones(width);
+    for (int x = width - 1; x >= 0; --x) {
         for (int row = 0; row < height_; ++row)
             if (column.has_stone(row)) stones[x] |= static_cast<Rows>(1) << row;
         // Which columns become this one if these stones are added?

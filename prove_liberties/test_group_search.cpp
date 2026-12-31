@@ -62,7 +62,7 @@ static std::vector<GroupSearch::BestGroups> search(int height, int last_width, b
     for (int width = 1; width <= last_width; ++width) {
         wide.add_board_column();
         if (width <= MOST_NARROW) narrow.add_board_column();
-        best.push_back((width <= MOST_NARROW ? narrow : wide).best_groups());
+        best.push_back((width <= MOST_NARROW ? narrow : wide).best_groups(width));
     }
     return best;
 }
@@ -127,10 +127,10 @@ static void test_random_groups() {
         bool const is_narrow = width < 4;
         GroupSearch search(height, is_narrow ? 1 : 4, is_narrow ? width : WasteLimits::EVERY_WIDTH, 0, false, true);
         while (search.width() < width) search.add_board_column();
-        auto const best = search.best_groups();
+        auto const best = search.best_groups(width);
         int const nr_groups = static_cast<int>(best.count);
         std::map<Stones, int> found;
-        for (int i = 0; i < nr_groups * PER_GROUP; ++i) ++found[search.random_best_group(random)];
+        for (int i = 0; i < nr_groups * PER_GROUP; ++i) ++found[search.random_best_group(width, random)];
         std::string const name = board_name(height, width, false);
         check(static_cast<int>(found.size()) == nr_groups, name + " does not find every best group");
         for (auto const& group: found) {
@@ -147,10 +147,12 @@ static void test_random_groups_on_larger_boards() {
     std::mt19937_64 random(1);
     for (bool must_cover: {false, true})
         for (int height = 7; height <= 14; ++height) {
+            int const width = height;
             GroupSearch search(height, 4, WasteLimits::EVERY_WIDTH, 0, must_cover, true);
-            while (search.width() < height) search.add_board_column();
+            // More board columns than the width must not matter
+            while (search.width() < width + height % 3) search.add_board_column();
             for (int i = 0; i < 20; ++i) {
-                Stones const stones = search.random_best_group(random);
+                Stones const stones = search.random_best_group(width, random);
                 int const nr_liberties = count_liberties(stones, height);
                 int nr_stones = 0;
                 for (Rows column: stones) nr_stones += count_rows(column);

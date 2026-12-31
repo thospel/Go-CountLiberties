@@ -2,7 +2,7 @@
 // README, for one height and every width from about the height up. This file has the
 // search for heights that are a multiple of 3, relative_prover.hpp the one for other
 // heights. The program can also count the groups with the most liberties and show one,
-// see group_actions.hpp. The methods and their proofs are in README.md, next to this
+// see count_groups.hpp. The methods and their proofs are in README.md, next to this
 // file. Words like column, front, waste, limit and budget are explained there.
 
 #include <algorithm>
@@ -28,8 +28,8 @@
 #include <unistd.h>
 
 #include "board_rules.hpp"
+#include "count_groups.hpp"
 #include "go_back.hpp"
-#include "group_actions.hpp"
 #include "look_ahead.hpp"
 #include "relative_prover.hpp"
 
@@ -730,39 +730,19 @@ static void stop_out_of_memory() {
 
 static void usage(FILE* file) {
     fprintf(file,
-            "Usage: prove_liberties look  [--threads <threads>] [--width <width>] [--quiet] <height> ...\n"
-            "       prove_liberties show  [--threads <threads>] [--width <width>] [--quiet] [--cover]\n"
-            "                             <height> ...\n"
-            "       prove_liberties count [--threads <threads>] [--width <width>] [--quiet] [--cover]\n"
-            "                             <height> ...\n"
-            "       prove_liberties [confirm] <options> <height> ...\n"
-            "\n"
-            "  look     Look for a group with more liberties than the formula in the README, on\n"
-            "           boards of every width\n"
-            "  show     Show a random one of the groups with the most liberties. Each of them has\n"
-            "           the same chance. Without --width the board is square\n"
-            "  count    For each width, show the highest number of liberties that a group can have\n"
-            "           and the number of groups that have as many. Groups that are the same after\n"
-            "           turning or mirroring the board are counted separately. It continues until\n"
-            "           the board is square and it has found a rule for every wider board\n"
-            "  confirm  Prove the formula with another search, see below. This is the default\n"
-            "\n"
-            "Options of look, show and count, for heights from 1 to 24:\n"
-            "  --width <width>\n"
-            "           Look and count: stop after this width. Show: the width of the board\n"
-            "  --cover  Only groups that cover the board: every empty point is a liberty\n"
-            "  --threads, --quiet and --help are the same as for confirm\n"
-            "\n"
-            "Usage: prove_liberties [confirm]\n"
-            "                       [--threads <threads>] [--solution [--width <width>]] [--equal]\n"
+            "Usage: prove_liberties [--threads <threads>] [--solution [--width <width>]] [--equal]\n"
             "                       [--only_multiples_of_3] [--less_memory]\n"
             "                       [--list_directory <directory>] [--quiet] <height> ...\n"
-            "Proves for each height that no group has more liberties than the formula in the\n"
-            "README, on any board that is at least as wide as it is high. If the height is a\n"
-            "multiple of 3 widths that are 1 (for an even height 1 or 2) less than the height\n"
-            "are also included, and it needs much less time and memory than for other heights.\n"
-            "For other heights it also proves this for each smaller width that is a multiple of\n"
-            "3, from 6 up. It starts with all widths that are a multiple of 3, which is fast.\n"
+            "       prove_liberties --count [--cover] [--solution] [--width <width>]\n"
+            "                       [--threads <threads>] [--quiet] <height> ...\n"
+            "\n"
+            "Without --count the program proves for each height that no group has more\n"
+            "liberties than the formula in the README, on any board that is at least as wide as\n"
+            "it is high. If the height is a multiple of 3 widths that are 1\n"
+            "(for an even height 1 or 2) less than the height are also included, and it needs\n"
+            "much less time and memory than for other heights. For other heights it also proves\n"
+            "this for each smaller width that is a multiple of 3, from 6 up. It starts with all\n"
+            "widths that are a multiple of 3, which is fast.\n"
             "The height must be at least 6.\n"
             "\n"
             "  --solution     Also show a group with as many liberties as the formula, on a board\n"
@@ -781,6 +761,17 @@ static void usage(FILE* file) {
             "                 stored in files in this directory. The files disappear when the\n"
             "                 program stops. Default is the current directory. With \"\" they stay\n"
             "                 in memory\n"
+            "  --count        Find the highest number of liberties that a group can have, for each\n"
+            "                 width from 1 up, and count the groups that have as many. Groups that\n"
+            "                 are the same after turning or mirroring the board are counted\n"
+            "                 separately. This does not use that the formula is right. It\n"
+            "                 continues until the board is square and there is a rule for the\n"
+            "                 number of liberties on every wider board. The height must be from 1\n"
+            "                 to 24. With --width it stops after that width. With --solution it\n"
+            "                 also shows a random one of the groups with the most liberties. Each\n"
+            "                 of them has the same chance\n"
+            "  --cover        With --count: only use groups that cover the board, so every empty\n"
+            "                 point is a liberty\n"
             "  --threads, -t  Number of threads. Default is the number of logical CPUs\n"
             "  --equal        Test of the program: check that it finds groups that have as many\n"
             "                 liberties as the formula. Needs more time and memory\n"
@@ -871,8 +862,8 @@ static void let_waiting_threads_sleep(char** argv) {
 // In revision.cpp, which the Makefile writes
 extern char const current_revision[], parent_revision[];
 
-// Runs look, show or count for the heights in the arguments. Gives the exit code
-static int run_group_actions(GroupOptions const& options, char** first_height, char** end_heights) {
+// Runs --count for the heights in the arguments. Gives the exit code
+static int count_groups(CountOptions const& options, char** first_height, char** end_heights) {
     bool is_formula_right = true;
     if (!options.is_quiet) printf("git revision %s, parent %s\n", current_revision, parent_revision);
     for (char** argument = first_height; argument != end_heights; ++argument) {
@@ -889,25 +880,14 @@ static int run_group_actions(GroupOptions const& options, char** first_height, c
         if (height >= 20 && needed > available)
             fprintf(stderr, "WARNING: Height %ld probably needs about %.0f GB, this computer has %.0f GB\n",
                     height, needed / 1e9, available / 1e9);
-        is_formula_right &= GroupActions(height, options).run();
+        is_formula_right &= GroupCounter(height, options).run();
     }
     return is_formula_right ? 0 : 1;
 }
 
 int main(int argc, char** argv) {
     let_waiting_threads_sleep(argv);
-    Action action = Action::CONFIRM;
-    std::string const first_argument = argc > 1 ? argv[1] : "";
-    if (first_argument == "look")  action = Action::LOOK;
-    if (first_argument == "show")  action = Action::SHOW;
-    if (first_argument == "count") action = Action::COUNT;
-    if (action != Action::CONFIRM || first_argument == "confirm") {
-        // The rest is parsed as if the action is not there
-        argv[1] = argv[0];
-        ++argv;
-        --argc;
-    }
-    int must_cover = 0, uses_confirm_option = 0;
+    int counts_groups = 0, must_cover = 0, has_list_directory = 0;
     int finds_equal = 0, is_quiet = 0, shows_solution = 0, uses_less_memory = 0, only_multiples_of_3 = 0;
     // 0 is the same as the height
     long solution_width = 0;
@@ -921,6 +901,7 @@ int main(int argc, char** argv) {
         { "list_directory", required_argument, nullptr, 'd' },
         { "equal",    no_argument, &finds_equal, 1 },
         { "quiet",    no_argument, &is_quiet, 1 },
+        { "count",    no_argument, &counts_groups, 1 },
         { "cover",    no_argument, &must_cover, 1 },
         { "help",     no_argument, nullptr, 'h' },
         { nullptr, 0, nullptr, 0 }
@@ -944,7 +925,7 @@ int main(int argc, char** argv) {
         }
         if (letter == 'd') {
             list_directory = optarg;
-            uses_confirm_option = 1;
+            has_list_directory = 1;
         }
         if (letter == 'w') {
             char* end;
@@ -955,17 +936,17 @@ int main(int argc, char** argv) {
             }
         }
     }
-    uses_confirm_option |= shows_solution || uses_less_memory || only_multiples_of_3 || finds_equal;
-    if (action != Action::CONFIRM && uses_confirm_option) {
-        fprintf(stderr, "--solution, --only_multiples_of_3, --less_memory, --list_directory and --equal only work with confirm\n");
+    if (counts_groups && (only_multiples_of_3 || uses_less_memory || finds_equal || has_list_directory)) {
+        fprintf(stderr, "--count does not work together with --only_multiples_of_3, --less_memory, --list_directory "
+                "or --equal\n");
         return 2;
     }
-    if (must_cover && action != Action::SHOW && action != Action::COUNT) {
-        fprintf(stderr, "--cover only works with show and count\n");
+    if (must_cover && !counts_groups) {
+        fprintf(stderr, "--cover only works together with --count\n");
         return 2;
     }
-    if (action == Action::CONFIRM && solution_width && !shows_solution) {
-        fprintf(stderr, "--width only works together with --solution\n");
+    if (!counts_groups && solution_width && !shows_solution) {
+        fprintf(stderr, "--width only works together with --solution or --count\n");
         return 2;
     }
     if (finds_equal && shows_solution) {
@@ -981,9 +962,9 @@ int main(int argc, char** argv) {
     mallopt(M_ARENA_MAX, 2);
     mallopt(M_MMAP_THRESHOLD, 256 << 10);
     mallopt(M_TRIM_THRESHOLD, 256 << 10);
-    if (action != Action::CONFIRM)
-        return run_group_actions(GroupOptions{action, static_cast<int>(solution_width), must_cover != 0, is_quiet != 0},
-                                 argv + optind, argv + argc);
+    if (counts_groups)
+        return count_groups(CountOptions{static_cast<int>(solution_width), shows_solution != 0,
+                                         must_cover != 0, is_quiet != 0}, argv + optind, argv + argc);
     bool is_proven = true;
     for (int i = optind; i < argc; ++i) {
         char* end;
