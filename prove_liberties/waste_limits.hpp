@@ -233,7 +233,10 @@ inline void WasteLimits::calculate(BoardColumn& column, int nr_known, Limits con
     // other side. That doesn't matter, because upside down columns have the same limit
     size_t const below_size = numbers_.count(nr_below), after_size = numbers_.count(nr_below - 1);
 
-    #pragma omp parallel for schedule(static)
+    // The work for each pattern is not equal. With very small portions threads would
+    // often write next to each other, which is slow
+    size_t const NR_PORTIONS = 256;
+    #pragma omp parallel for schedule(dynamic, numbers_.count(nr_known) / NR_PORTIONS + 1)
     for (size_t known = 0; known < numbers_.count(nr_known); ++known) {
         int8_t* const limits = &column.normal[nr_known][known * below_size];
         std::fill(limits, limits + below_size, IMPOSSIBLE);
