@@ -1,4 +1,5 @@
 prove_liberties
 test_small_boards
 check_lowest_change
+check_lowest_waste
 !Makefile
