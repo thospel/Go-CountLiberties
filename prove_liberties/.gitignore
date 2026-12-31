@@ -1,5 +1,6 @@
 prove_liberties
 test_small_boards
+test_group_search
 check_lowest_change
 check_lowest_waste
 check_lowest_waste_multiples_of_3
