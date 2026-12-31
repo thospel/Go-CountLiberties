@@ -103,6 +103,50 @@ What the search does not do:
 
 That a group with as many liberties as the formula exists is shown by the patterns in the main README. So together with this proof the formula is exact.
 
+## Output
+
+For example:
+
+    $ ./prove_liberties 9
+    git revision 362d8d5409eea78566f1f22b68d2730dbb3260fb, parent efd901aa5033891bdea0c55db684cf6846387cd7
+    Looks for a left and a right part of a board that together beat the formula. A column is one way such a part can end:
+    Height =  9, every width from 8 up, 4 threads
+     left part, width 1:                   14 columns,            82 made on the way (    0.05 s,      4 MB)
+     left part, width 2:                    4 columns,           121 made on the way (    0.05 s,      4 MB)
+     left part, width 3:                    5 columns,            71 made on the way (    0.05 s,      4 MB)
+     left part, width 4:                    5 columns,            73 made on the way (    0.05 s,      4 MB)
+     left part, width 5:                    1 columns,            18 made on the way (    0.05 s,      5 MB)
+     left part, width 6:                    1 columns,            13 made on the way (    0.05 s,      5 MB)
+     right part, board column 1:            3 columns,            32 made on the way (    0.06 s,      5 MB)
+     right part, board column 2:            4 columns,            58 made on the way (    0.06 s,      5 MB)
+     right part, board column 3:            2 columns,            32 made on the way (    0.07 s,      5 MB)
+     right part, board column 4:            0 columns,             9 made on the way (    0.07 s,      5 MB)
+     right part, board column 1:            3 columns,            30 made on the way (    0.07 s,      5 MB)
+     right part, board column 2:            4 columns,            58 made on the way (    0.07 s,      5 MB)
+     right part, board column 3:            2 columns,            32 made on the way (    0.07 s,      5 MB)
+     right part, board column 4:            0 columns,             9 made on the way (    0.07 s,      5 MB)
+     board column between parts:            4 columns,            80 made on the way (    0.07 s,      5 MB)
+     board column between parts:            4 columns,            38 made on the way (    0.08 s,      5 MB)
+    Height 9: PROVEN, no group has more liberties than the formula for any width from 8 up (0.08 s, 5 MB)
+      General rule for width >= 8: 45 [+6] (4 * 0.0s user, 0.1s real)
+
+*Beats the formula* means: has more liberties than the formula says. The program cuts the board in a left and a right part, because a group that beats the formula can only lose few liberties compared to an ideal group. (Section 1 calls this loss *waste*.) So at least one of the parts loses very few, and there are not many ways to build such a part.
+
+A *column* has everything of a part that matters for what can be put next to it: the stones and liberties at its end, the number of chains, and how many liberties are lost so far. [Section 3](#3-columns) has the details. The lines show how many different columns are left:
+
+- *left part, width 2*: the parts with the first 2 board columns of a board. Some later widths are missing, because the columns are the same as for an earlier width.
+- *right part, board column 2*: a left part, after adding 2 of the last board columns of the board. This is done for every different list of left parts.
+- *board column between parts*: a left part with 1 more board column. After that it is put against every right part, which is a left part turned by 180 degrees.
+- *made on the way*: the number of columns after each added point, all of them together. This shows how much work it was.
+- The time is measured from the start of this height. The memory is the most that the program has used up to there.
+
+For heights that are not a multiple of 3 the program first does the widths that are a multiple of 3, and then all widths from the height up. The right parts are then made before they are used:
+
+- *right parts, all widths*: the number of columns of all right parts, for every width together.
+- *joining parts, left width 3, 2 more board columns*: a left part of width 3, after adding 2 board columns. Only columns that may fit against a right part are left.
+
+If no left and right part fit together, no group beats the formula, and the program prints `PROVEN`. The general rule then gives the numbers of the formula: the number of liberties for the first width, and how much each next width adds. These steps repeat. The [main README](../README.md#output) has an example. If parts do fit together the program prints `NOT PROVEN`, since they may be several groups that are counted as one. With `--solution` it checks that.
+
 # Counting the best groups
 
 The option `--count` uses a search for heights from 1 to 24. This search knows which stones are connected, so everything it finds is one connected group.
@@ -757,7 +801,7 @@ It does not matter how the table was found. (With linear programming, as in sect
 `make test` runs `check_lowest_change` (see lemma 10 and 19), `check_lowest_waste` (see lemma 20) and `check_lowest_waste_multiples_of_3` (see lemma 22), some heights normally and some with `--solution` (the program compares each board it shows with the waste that was found), and does two other things:
 
 - `prove_liberties --equal` uses the waste of the formula as the budget (`h+2` for a multiple of 3, `n + B(n) + 3` for other heights), and looks for exactly that waste. It must find it for every width. For other heights this is done for widths with each of the 3 possible remainders after division by 3, and also in the separate search for widths that are a multiple of 3. So the limits and looking ahead do not lose the best groups.
-- `test_small_boards` takes all groups on some small boards that have the property of lemma 2. It follows each of them point by point through the rules of the program, and compares with loops, edges and liberties counted directly from the stones. It cuts each group after every board column and checks lemma 5 and 6. It checks that looking ahead never drops the group if the allowed waste is exactly what the group needs, for every part of the board and with 1 to 4 strips. At heights 6 to 21 it checks that looking ahead does not change the columns after half a board (except for finished groups, see lemma 6), compared with only dropping columns with too much waste. And it runs one height with columns of 128 bits, which are normally only used above height 27.
+- `test_small_boards` takes all groups on some small boards that have the property of lemma 2. It follows each of them point by point through the rules of the program, and compares with loops, edges and liberties counted directly from the stones. It cuts each group after every board column and checks lemma 5 and 6. It checks that looking ahead never drops the group if the allowed waste is exactly what the group needs, for every part of the board and with 1 to 4 strips. At heights 6 to 21 it checks that looking ahead does not change the columns after half a board (except for finished groups, see lemma 6), compared with only dropping columns with too much waste. And it runs one height with columns of 128 bits, which are normally only used above height 27. For heights 6 to 40 it checks that the general rule gives as many liberties as the formula, up to width 100.
   For going back it uses a higher budget than the program does, but still below `2h` because of lemma 6. That way there are more groups. On small boards going back must find all groups with lemma 2 and at most that waste, compared with trying every board. At heights 6, 9 and 12 groups are also found by starting between a left and a right part, without a board column between them, for each place where both waste little. Each of these must also be found by going back in the normal way.
 
 For heights that are not a multiple of 3 `test_small_boards` also does the search at heights 5, 7 and 8 with a budget that is 3 higher. It takes all groups on some small boards that have the property of lemma 2 and are within that budget, on widths from 3 up. This includes some groups on the board of height 7 and width 8 for which lemma 12 is not true if the limit is 1 lower. Lemma 10, 11, 12 and 19 and looking ahead with the sum are checked for each of these with numbers that are counted from the stones. And for each of these the lists of left parts and of right parts, and the list after adding the 2 board columns for joining, must have a column that is good for the group. The same is done for the search for widths that are a multiple of 3, at heights 4, 5 and 7. Few groups are within that budget, so this is a small test.

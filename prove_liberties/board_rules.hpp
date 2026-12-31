@@ -8,8 +8,11 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <string>
 #include <vector>
 
+#include <omp.h>
 #include <sys/resource.h>
 #include <unistd.h>
 
@@ -26,6 +29,23 @@ inline int bits_needed(unsigned highest) { return 32 - __builtin_clz(highest); }
 inline double seconds() {
     return std::chrono::duration<double>
         (std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Processor time of all threads together
+inline double user_seconds() {
+    rusage usage;
+    getrusage(RUSAGE_SELF, &usage);
+    return usage.ru_utime.tv_sec + usage.ru_utime.tv_usec / 1e6;
+}
+
+// Average processor time of a thread and real time, since the times when seconds() and
+// user_seconds() were start and start_user
+inline std::string used_time(double start, double start_user) {
+    char text[100];
+    int const nr_threads = omp_get_max_threads();
+    snprintf(text, sizeof text, "%d * %.1fs user, %.1fs real",
+             nr_threads, (user_seconds() - start_user) / nr_threads, seconds() - start);
+    return text;
 }
 
 inline double peak_megabytes() {

@@ -12,9 +12,9 @@
 #include <vector>
 
 #include <omp.h>
-#include <sys/resource.h>
 
 #include "board_rules.hpp"
+#include "general_rule.hpp"
 #include "group_search.hpp"
 
 struct CountOptions {
@@ -23,45 +23,6 @@ struct CountOptions {
     int width;
     bool shows_group, must_cover, is_quiet;
 };
-
-// Gives the highest number of liberties for every width from first_width() on. The steps
-// from each width to the next one repeat
-class GeneralRule {
-  public:
-    // most_liberties has the highest number of liberties for width 1, 2, ... The search
-    // had the same columns after the last one of these widths as after earlier_width
-    GeneralRule(std::vector<int> const& most_liberties, int earlier_width) : first_width_{earlier_width} {
-        auto step = [&](int width) { return most_liberties[width] - most_liberties[width - 1]; };
-        int const last_width = most_liberties.size();
-        for (int width = earlier_width; width < last_width; ++width) steps_.push_back(step(width));
-        // The steps can already repeat before the columns do
-        for (; first_width_ > 1 && step(first_width_ - 1) == steps_.back(); --first_width_)
-            std::rotate(steps_.begin(), steps_.end() - 1, steps_.end());
-        first_liberties_ = most_liberties[first_width_ - 1];
-    }
-
-    int first_width() const { return first_width_; }
-    int liberties(int width) const {
-        int liberties = first_liberties_;
-        for (int i = 0; i < width - first_width_; ++i) liberties += steps_[i % steps_.size()];
-        return liberties;
-    }
-    // The number of liberties for the first width and the steps after it, for example
-    // 16 [+4 +6 +3]
-    std::string text() const {
-        std::string text = std::to_string(first_liberties_) + " [";
-        for (size_t i = 0; i < steps_.size(); ++i) text += (i ? " +" : "+") + std::to_string(steps_[i]);
-        return text + "]";
-    }
-
-  private:
-    int first_width_, first_liberties_;
-    // How many liberties the width after the first one adds, the width after that, and so
-    // on. After the last step the first one follows again
-    std::vector<int> steps_;
-};
-
-/* ========================================================================= */
 
 class GroupCounter {
   public:
@@ -76,7 +37,6 @@ class GroupCounter {
     void print_header() const;
     void print_width(GroupSearch const& search, GroupSearch::BestGroups const& best) const;
     void print_general_rule(GeneralRule const& rule) const;
-    std::string used_time() const;
     // Adds board columns and prints the result for each width from first_width on.
     // Stops after last_width, or if that is 0 as soon as the square board is done
     // and the general rule is known
@@ -95,12 +55,6 @@ class GroupCounter {
     // The group to show
     Stones solution_;
     int solution_waste_ = 0;
-
-    static double user_seconds() {
-        rusage usage;
-        getrusage(RUSAGE_SELF, &usage);
-        return usage.ru_utime.tv_sec + usage.ru_utime.tv_usec / 1e6;
-    }
 };
 
 inline void GroupCounter::print_header() const {
@@ -119,16 +73,8 @@ inline void GroupCounter::print_width(GroupSearch const& search, GroupSearch::Be
     fflush(stdout);
 }
 
-inline std::string GroupCounter::used_time() const {
-    char text[100];
-    int const nr_threads = omp_get_max_threads();
-    snprintf(text, sizeof text, "%d * %.1fs user, %.1fs real",
-             nr_threads, (user_seconds() - start_user_) / nr_threads, seconds() - start_);
-    return text;
-}
-
 inline void GroupCounter::print_general_rule(GeneralRule const& rule) const {
-    printf("  General rule for width >= %d: %s (%s)\n", rule.first_width(), rule.text().c_str(), used_time().c_str());
+    printf("  %s (%s)\n", rule.text().c_str(), used_time(start_, start_user_).c_str());
 }
 
 inline void GroupCounter::search_widths(GroupSearch& search, int first_width, int last_width) {
@@ -173,7 +119,7 @@ inline bool GroupCounter::run() {
     search_and_choose(1, options_.width ? std::min(options_.width, int{LAST_NARROW_WIDTH}) : LAST_NARROW_WIDTH);
     if (!options_.width || options_.width > LAST_NARROW_WIDTH) search_and_choose(LAST_NARROW_WIDTH + 1, options_.width);
     if (options_.width && !options_.is_quiet)
-        printf("  Widths 1 to %d are done (%s)\n", options_.width, used_time().c_str());
+        printf("  Widths 1 to %d are done (%s)\n", options_.width, used_time(start_, start_user_).c_str());
     if (options_.shows_group) show(solution_, height_, solution_waste_, start_);
     if (!is_formula_right_)
         printf("The formula is WRONG: a group has more liberties\n");

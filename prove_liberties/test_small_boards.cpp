@@ -684,7 +684,20 @@ static void test_multiples_of_3(int height, int width) {
            height, width, nr_not_straight, nr_copied);
 }
 
+// The general rule that the program prints gives the formula for every wider board
+static void test_general_rule() {
+    for (int height = 6; height <= 40; ++height) {
+        int const first_width = height % 3 ? RelativeProver<uint64_t>::all_widths(height, false).first_width :
+            Prover<uint64_t>::first_width(height);
+        GeneralRule const rule = GeneralRule::of_formula(height, first_width);
+        for (int width = first_width; width <= 100; ++width)
+            check(rule.liberties(width) == formula_liberties(height, width),
+                  "the general rule differs from the formula", height, width, 0);
+    }
+}
+
 int main() {
+    test_general_rule();
     test_multiples_of_3(3, 6);
     test_multiples_of_3(3, 7);
     test_multiples_of_3(6, 3);
