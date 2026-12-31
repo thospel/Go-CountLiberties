@@ -21,6 +21,7 @@
 #include "board_rules.hpp"
 #include "contact_look_ahead.hpp"
 #include "covered_columns.hpp"
+#include "general_rule.hpp"
 #include "go_back.hpp"
 #include "lowest_sum.hpp"
 #include "packed_columns.hpp"
@@ -195,7 +196,7 @@ class RelativeProver {
     bool const uses_less_memory_, is_quiet_;
     // Of a longer list this many columns are used at once
     size_t const columns_at_once_;
-    double const start_ = seconds();
+    double const start_ = seconds(), start_user_ = user_seconds();
     ColumnFormat<Packed> const format_;
     ListDirectory const directory_;
     CoveredColumns<Packed> const covered_columns_;
@@ -760,7 +761,7 @@ void RelativeProver<Packed>::join(List const& left, PackedColumns&& right_parts,
     PackedColumns().swap(right_parts);
     if (groups.empty() || !left.size()) return;
 
-    doing_ = name + ", board column 1 of 2";
+    doing_ = name + ", 1 more board column";
     WithinLimitFilter first_filter(*this);
     List const between = add_board_column(left, false, first_filter);
     print_progress(doing_, between.size());
@@ -771,7 +772,7 @@ void RelativeProver<Packed>::join(List const& left, PackedColumns&& right_parts,
     bool is_stopped = false;
     size_t nr_joined = 0;
     for (size_t portion = 0; portion < nr_portions && !is_stopped; ++portion) {
-        doing_ = name + ", board column 2 of 2";
+        doing_ = name + ", 2 more board columns";
         if (nr_portions > 1) doing_ += ", portion " + std::to_string(portion + 1) + " of " + std::to_string(nr_portions);
         std::vector<RightGroup<Packed>> together;
         PackedColumns right_columns;
@@ -789,7 +790,7 @@ void RelativeProver<Packed>::join(List const& left, PackedColumns&& right_parts,
             return !is_stopped;
         });
     }
-    print_progress(name + ", board column 2 of 2" +
+    print_progress(name + ", 2 more board columns" +
                    (nr_portions > 1 ? ", " + std::to_string(nr_portions) + " portions" : ""), nr_joined);
 }
 
@@ -829,7 +830,7 @@ int RelativeProver<Packed>::find_lowest_waste(int width_residue) {
         if (edge != left.second.end() &&
             !std::binary_search(right_parts.begin(), right_parts.end(), format_.pack(Column{0, 0, 0, false, budget_ - edge->second})))
             throw std::logic_error("The right edge of the board is missing");
-        join(left_parts_[left.first], std::move(right_parts), "joining after width " + std::to_string(left.first),
+        join(left_parts_[left.first], std::move(right_parts), "joining parts, left width " + std::to_string(left.first),
              [&](List const&, PackedColumns const& columns, RowTree const& right_tree) {
                  RowTree const left_tree(format_, columns, false);
                  lowest = std::min(lowest, PartMatcher(height_, left_tree, right_tree, budget_).find_lowest_waste());
@@ -841,33 +842,36 @@ int RelativeProver<Packed>::find_lowest_waste(int width_residue) {
 
 template <class Packed>
 bool RelativeProver<Packed>::run() {
+    char const* const which_widths = search_.only_multiples_of_3 ? " that is a multiple of 3" : "";
     if (!is_quiet_) {
-        printf(" Limit for left parts: %d, for right parts: %d (%.2f s, %.0f MB)\n",
-               limit_, right_limit_, seconds() - start_, peak_megabytes());
+        int const nr_threads = omp_get_max_threads();
+        printf("Height = %2d, every width from %d up%s, %d thread%s\n",
+               height_, search_.first_width, which_widths, nr_threads, nr_threads == 1 ? "" : "s");
         fflush(stdout);
     }
     make_left_parts(INT_MAX, false);
     // If nothing is left it stays that way
     if (period_ % 3 && left_parts_.back().size()) throw std::logic_error("The left parts don't repeat after a multiple of 3 board columns");
     make_right_parts();
-    char const* const which_widths = search_.only_multiples_of_3 ? " that is a multiple of 3" : "";
     bool is_expected = true;
     if (search_.finds_equal) {
         for (int residue = 0; residue < (search_.only_multiples_of_3 ? 1 : 3); ++residue)
             is_expected &= find_lowest_waste(residue) == budget_;
         printf(is_expected ?
-               "Height %d: finds the formula for every width from %d up%s" :
-               "Height %d: PROGRAM ERROR, does not find the formula for every width from %d up%s",
+               "Height %d: finds as many liberties as the formula for every width from %d up%s" :
+               "Height %d: PROGRAM ERROR, does not find as many liberties as the formula for every width from %d up%s",
                height_, search_.first_width, which_widths);
     } else {
         is_expected = find_lowest_waste(search_.only_multiples_of_3 ? 0 : -1) == INFINITE;
         printf(is_expected ?
                "Height %d: PROVEN, no group has more liberties than the formula for any width from %d up%s" :
-               "Height %d: NOT PROVEN for every width from %d up%s. A combination of columns beats the formula. "
-               "It may be several groups that are counted as one",
+               "Height %d: NOT PROVEN for every width from %d up%s. A left and a right part together beat the formula. "
+               "They may be several groups that are counted as one group",
                height_, search_.first_width, which_widths);
     }
     printf(" (%.2f s, %.0f MB)\n", seconds() - start_, peak_megabytes());
+    if (is_expected && !search_.finds_equal && !search_.only_multiples_of_3)
+        printf("  %s (%s)\n", GeneralRule::of_formula(height_, search_.first_width).text().c_str(), used_time(start_, start_user_).c_str());
     return is_expected;
 }
 
@@ -876,7 +880,7 @@ template <class Packed>
 bool RelativeProver<Packed>::show_group() {
     int const width = search_.first_width, right_width = width / 2, left_width = width - right_width;
     if (!is_quiet_) {
-        printf(" Looking for a group on %dx%d, limit for both halves: %d\n", width, height_, limit_);
+        printf(" Looking for a group on %dx%d, limit %d (see \"Showing a group\" in README.md)\n", width, height_, limit_);
         fflush(stdout);
     }
     make_left_parts(left_width - NR_AHEAD, true);
@@ -900,7 +904,7 @@ bool RelativeProver<Packed>::show_group() {
         waste = found_waste;
         return -1;
     });
-    join(left_parts_[left_index(left_width - NR_AHEAD)], std::move(right_parts), "joining both halves",
+    join(left_parts_[left_index(left_width - NR_AHEAD)], std::move(right_parts), "joining parts",
          [&](List const& between, PackedColumns const& columns, RowTree const& right_tree) {
              return find_fitting(columns, right_tree, [&](Packed packed) {
                  List fitting = empty_list();
