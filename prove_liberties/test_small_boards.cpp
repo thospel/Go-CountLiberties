@@ -2,7 +2,7 @@
 // follow lemma 2 of README.md. See "Testing" there.
 
 #define NO_MAIN
-#include "lowest_waste.hpp"
+#include "lowest_waste_multiples_of_3.hpp"
 #include "prove_liberties.cpp"
 
 #include <set>
@@ -44,6 +44,13 @@ static bool follows_lemma_2(Board board, int height, int nr_points) {
                 count_touching(board, side, height, nr_points) != 1) return false;
     }
     return true;
+}
+
+static std::string front_points(Rows stones, Rows open, int height) {
+    std::string points;
+    for (int row = 0; row < height; ++row)
+        points += stones >> row & 1 ? STONE_POINT : open >> row & 1 ? OPEN_POINT : LIBERTY_POINT;
+    return points;
 }
 
 // The column for the first nr_known points, counted directly from the stones
@@ -514,10 +521,7 @@ struct RelativeProverTest {
                 for (int x = 1; x < width; ++x)
                     expect(!left[x].column.stones || left[x].sum() >= 1, "lemma 19");
                 for (int x = 1; x < width; ++x) {
-                    std::string front;
-                    for (int row = 0; row < height; ++row)
-                        front += left[x].column.stones >> row & 1 ? STONE_POINT :
-                            left[x].column.open >> row & 1 ? OPEN_POINT : LIBERTY_POINT;
+                    std::string const front = front_points(left[x].column.stones, left[x].column.open, height);
                     // count_part() already subtracts 1 for each board column
                     expect(2 * left[x].column.waste + 2 * left[x].column.nr_chains >= lowest_waste.total(height, x, front),
                            "lemma 20");
@@ -581,10 +585,8 @@ static void test_lowest_waste(int height, int width) {
         for (Rows stones = 0; stones < static_cast<Rows>(1) << height; ++stones)
             for (Rows open = 0; open < static_cast<Rows>(1) << height; ++open) {
                 if (open & (stones | stones << 1 | stones >> 1)) continue;
-                std::string front;
-                for (int row = 0; row < height; ++row)
-                    front += stones >> row & 1 ? STONE_POINT : open >> row & 1 ? OPEN_POINT : LIBERTY_POINT;
-                totals[nr_columns][stones << height | open] = table.total(height, nr_columns, front);
+                totals[nr_columns][stones << height | open] =
+                    table.total(height, nr_columns, front_points(stones, open, height));
             }
     // The formula wastes this much if the width is no multiple of 3
     int const formula_waste = height + width - (height % 3 == 1 && width % 3 == 1);
@@ -613,7 +615,80 @@ static void test_lowest_waste(int height, int width) {
            height, width, nr_equal, nr_formula);
 }
 
+static int count_liberties(Board board, int height, int nr_points) {
+    int nr_liberties = 0;
+    for (int point = 0; point < nr_points; ++point)
+        nr_liberties += !(board >> point & 1) && count_touching(board, point, height, nr_points);
+    return nr_liberties;
+}
+
+// Lemma 22 for every way to put stones on the board without straight board columns, also
+// if they are not one group, and lemma 21 and the lowest waste for every group. The table
+// is for heights from 6, but it is also right for height 3
+static void test_multiples_of_3(int height, int width) {
+    typedef LowestWasteMultiplesOf3 Table;
+    Table const table("lowest_waste_multiples_of_3.txt");
+    Rows const all_rows = (static_cast<Rows>(1) << height) - 1, straight = UINT64_C(0x2492492492492492) & all_rows;
+    // Index is the Front, and the stones and the open points of a front
+    std::vector<std::vector<int>> totals(2, std::vector<int>(static_cast<size_t>(1) << 2 * height));
+    for (Table::Front front: { Table::ANY, Table::SECOND })
+        for (Rows stones = 1; stones <= all_rows; ++stones)
+            for (Rows open = 0; open <= all_rows; ++open)
+                if (stones != straight && !(open & (stones | stones << 1 | stones >> 1)))
+                    totals[front][stones << height | open] = table.total(front, front_points(stones, open, height));
+
+    long nr_not_straight = 0, nr_copied = 0;
+    #pragma omp parallel for schedule(dynamic, 1024) reduction(+:nr_not_straight, nr_copied)
+    for (Board board = 1; board < static_cast<Board>(1) << height * width; ++board) {
+        auto expect = [&](bool is_right, char const* what) {
+            if (is_right) return;
+            #pragma omp critical (errors)
+            check(false, what, height, width, board);
+        };
+        auto stones_in = [&](int board_column) { return board >> (board_column - 1) * height & all_rows; };
+        int first = 1, last = width;
+        while (!stones_in(first)) ++first;
+        while (!stones_in(last)) --last;
+        bool has_straight = false, has_gap = false;
+        for (int x = first; x <= last; ++x) {
+            has_straight = has_straight || stones_in(x) == straight;
+            has_gap = has_gap || !stones_in(x);
+        }
+        if (first <= 2 && !has_gap && !has_straight)
+            for (int x = first; x <= last; ++x) {
+                Column const column = count_column(board, x * height, height);
+                Table::Front const front = x == 2 && first == 2 ? Table::SECOND : Table::ANY;
+                expect(2 * column.waste + 2 * column.nr_chains - 2 * x >= totals[front][column.stones << height | column.open],
+                       "lemma 22");
+            }
+
+        Column const complete = count_column(board, width * height, height);
+        if (complete.nr_chains != 1) continue;
+        int const waste = complete.waste + count_rows(complete.stones) + 2 * count_rows(complete.open);
+        if (!has_straight && first < last) {
+            ++nr_not_straight;
+            expect(waste >= width, "less waste than the width");
+        }
+        if (height * (width + 1) >= 32) continue;
+        for (int x = first; x <= last; ++x) {
+            if (stones_in(x) != straight) continue;
+            ++nr_copied;
+            Board const until_x = (static_cast<Board>(1) << x * height) - 1;
+            Board const longer = (board & until_x) | (board & ~(until_x >> height)) << height;
+            expect(count_column(longer, (width + 1) * height, height).nr_chains == 1 &&
+                   count_liberties(longer, height, (width + 1) * height) ==
+                   count_liberties(board, height, width * height) + 2 * height / 3, "lemma 21");
+        }
+    }
+    printf("Height %d, width %d: %ld groups without a straight board column, %ld copied board columns\n",
+           height, width, nr_not_straight, nr_copied);
+}
+
 int main() {
+    test_multiples_of_3(3, 6);
+    test_multiples_of_3(3, 7);
+    test_multiples_of_3(6, 3);
+    test_multiples_of_3(6, 4);
     test_lowest_waste(4, 4);
     test_lowest_waste(4, 5);
     test_lowest_waste(5, 4);
