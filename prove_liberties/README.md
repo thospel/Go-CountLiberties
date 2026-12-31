@@ -6,7 +6,7 @@ This program proves, for one board height, that no group on any board of that he
     ./prove_liberties 18
     make test
 
-**[PROOF.md](PROOF.md) is a single proof of the formula for every board**, that can be read on its own. It also shows that the formula is reached. It needs no tables and no program. `make check_single_proof` looks for mistakes in it on small boards and on random groups. The proof has been checked independently and no mistakes were found.
+**[PROOF.md](PROOF.md) is a single proof of the formula for every board**, that can be read on its own. It also shows that the formula is reached. It needs no tables and no program. `make check_single_proof` looks for mistakes in it on small boards and on random groups. The proof has been checked independently and no mistakes were found. The directory [lean](../lean/README.md) has the same proof in Lean 4, where a computer checks every step.
 
 This file also has 3 proofs for all sizes at once. Together they cover every board with both sides at least 4. They need no search, only 3 small tables that are checked in less than a second:
 

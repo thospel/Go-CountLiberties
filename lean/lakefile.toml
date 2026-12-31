@@ -1,0 +1,10 @@
+name = "liberties"
+defaultTargets = ["Liberties"]
+
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4"
+rev = "v4.27.0"
+
+[[lean_lib]]
+name = "Liberties"
