@@ -29,7 +29,7 @@ Boards with a side of 1, 2 or 3 have [their own formulas](../README.md). These a
 
 **These 3 proofs have been checked independently and no mistakes were found, but no other person has reviewed them yet.** For the heights where the search has been done it is an independent check of them.
 
-It needs g++, and `make test` also needs python 3. `./prove_liberties --help` shows the options.
+It needs g++, and `make test` also needs python 3. If ccache is installed, `make` uses it to compile. `make CCACHE=` compiles without it. `./prove_liberties --help` shows the options.
 
 Heights that are a multiple of 3:
 
