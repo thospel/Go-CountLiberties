@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <new>
 #include <vector>
 
 #include "board_rules.hpp"
@@ -78,6 +80,18 @@ class PatternNumbers {
 
 /* ========================================================================= */
 
+// Lets a std::vector<T>(size) leave its numbers without a value, instead of setting
+// them to 0 with 1 thread
+template <class T>
+struct WithoutValueAllocator : std::allocator<T> {
+    template <class Other>
+    struct rebind { typedef WithoutValueAllocator<Other> other; };
+    template <class Other>
+    void construct(Other* place) { ::new(static_cast<void*>(place)) Other; }
+};
+
+/* ========================================================================= */
+
 // Limits for boards of one height and every width from first_width to last_width
 class WasteLimits {
   public:
@@ -104,7 +118,7 @@ class WasteLimits {
     int reference_waste(int width) const;
 
   private:
-    typedef std::vector<int8_t> Limits;
+    typedef std::vector<int8_t, WithoutValueAllocator<int8_t>> Limits;
     // The limits after each point of one board column
     struct BoardColumn {
         // Index is the number of points that are known in the board column, for 0 the
@@ -167,12 +181,15 @@ inline WasteLimits::WasteLimits(int height, int first_width, int last_width, int
     columns_.resize(nr_columns);
     for (auto& column: columns_) {
         for (int nr_known = 0; nr_known < height; ++nr_known) {
-            column.normal.emplace_back(numbers_.count(nr_known) * numbers_.count(height - nr_known), IMPOSSIBLE);
+            // calculate() gives all limits a value
+            column.normal.emplace_back(numbers_.count(nr_known) * numbers_.count(height - nr_known));
             size_t const nr_joined = nr_known ?
                 (numbers_.end(nr_known, FrontPoint::STONE) - numbers_.begin(nr_known, FrontPoint::STONE)) *
                 (numbers_.end(height - nr_known, FrontPoint::STONE) - numbers_.begin(height - nr_known, FrontPoint::STONE)) : 0;
-            column.joined.emplace_back(nr_joined, IMPOSSIBLE);
+            column.joined.emplace_back(nr_joined);
         }
+        // Without last width these are used before they are calculated
+        std::fill(column.normal[0].begin(), column.normal[0].end(), IMPOSSIBLE);
     }
 
     if (last_width) {
