@@ -142,6 +142,7 @@ static int lowest_start(std::vector<Node> const& nodes, Point left) {
             if (next == MIDDLE) add(Start{SECOND_LAST, (nr_rows + 1) % 3, new_node, new_point, new_has_stone}, after);
         });
     }
+    if (lowest_result == INT_MAX) throw std::runtime_error("No front was completed");
     return lowest_result;
 }
 

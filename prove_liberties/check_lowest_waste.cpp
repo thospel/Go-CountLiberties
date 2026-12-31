@@ -85,6 +85,7 @@ static int lowest_rest(LowestWaste const& table, int height, int nr_at_left, siz
         }
     });
     nr_situations += sums.size();
+    if (lowest == INT_MAX) throw std::runtime_error("No board column was completed");
     return lowest;
 }
 
@@ -115,6 +116,7 @@ static int lowest_at_right_edge(LowestWaste const& table, int height, int width)
                      sum + table.number(height, width, row.next().number, more_points) + cost(point));
         }
     });
+    if (lowest == INT_MAX) throw std::runtime_error("No front was completed");
     return lowest;
 }
 

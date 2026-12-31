@@ -109,6 +109,7 @@ static int lowest_rest(Table const& table, Left left_side, size_t& nr_situations
         }
     });
     nr_situations += sums.size();
+    if (lowest == INT_MAX) throw std::runtime_error("No board column was completed");
     return lowest;
 }
 
@@ -142,6 +143,7 @@ static int lowest_at_right_edge(Table const& table, bool has_board_column_withou
             if (can_be_neighbours(points.back(), point))
                 add(row.next(), stones, LowestWaste::add_point(points, point), sum);
     });
+    if (lowest == INT_MAX) throw std::runtime_error("No front was completed");
     return lowest;
 }
 

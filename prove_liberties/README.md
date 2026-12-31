@@ -13,14 +13,14 @@ There are also 3 proofs for all sizes at once. Together they cover every board w
 | board, both sides at least 4 | proof | depends on | checked by |
 |---|---|---|---|
 | 1 side is a multiple of 3 | [lemma 19 and the theorem after it](#all-boards-with-one-side-that-is-a-multiple-of-3) | sections 1 to 4, lemma 10 and 11 in section 8 | `check_lowest_change` |
-| no side is a multiple of 3 | [section 9](#9-all-boards-with-no-side-that-is-a-multiple-of-3) | section 1 and 3 | `check_lowest_waste` |
+| no side is a multiple of 3 | [section 9](#9-all-boards-with-no-side-that-is-a-multiple-of-3) | section 1 and 3, the right edge in lemma 5 | `check_lowest_waste` |
 | 2 sides are multiples of 3 | [section 10](#10-all-boards-with-2-sides-that-are-multiples-of-3) | section 9 for the way of counting, and **the proof for 1 side** | `check_lowest_waste_multiples_of_3` |
 
 So if the proof for 1 side is wrong, the one for 2 sides is not a proof either. The one for no side does not depend on the others.
 
 Boards with a side of 1, 2 or 3 have [their own formulas](../README.md). These are proven by running `count_liberties` for the heights 1, 2 and 3, since that proves its result for every width. The proofs here do not cover them.
 
-**Nobody except the author has reviewed any of these 3 proofs yet.** For the heights where the search has been done it is an independent check of them.
+**The proofs for 1 side and for no side have been reviewed once, and no mistakes were found. Nobody except the author has reviewed the proof for 2 sides yet.** For the heights where the search has been done it is an independent check of them.
 
 It needs g++ with OpenMP, nothing else. Perl and the rest of this repository are not used. `./prove_liberties --help` shows the options.
 
@@ -89,10 +89,10 @@ For heights that are not a multiple of 3 it needs less time and memory than the 
 | 25x25 | 35 s | 0.14 GB |
 | 33x31 | 0.1 s | 83 MB |
 
-What it does not do:
+What the search does not do:
 
 - Other smaller widths are not covered. The board can be turned a quarter: height 27 and width 20 is covered by height 20 and width 27.
-- Boards with a side of less than 6 are not covered, except 4x6 and 5x6.
+- The search does not cover boards with a side of less than 6, except 4x6 and 5x6. The proofs for all sizes at once cover all boards with sides of 4 and 5.
 
 That a group with as many liberties as the formula exists is shown by the patterns in the main README. So together with this proof the formula is exact.
 
@@ -556,7 +556,7 @@ This changes nothing in what is proven:
 
 ## 9. All boards with no side that is a multiple of 3
 
-This is a proof for all these boards at once. It needs no search, and of the other sections it only uses the words and rules of section 1 and 3 and lemma 1. It has not been reviewed yet.
+This is a proof for all these boards at once. It needs no search, and of the other sections it only uses the words and rules of section 1 and 3, lemma 1, and the costs at the right edge from lemma 5.
 
 It covers every height `h >= 4` and width `n >= 4` that are both not a multiple of 3. Boards with a side that is a multiple of 3 are in section 8 and 10.
 
@@ -599,7 +599,7 @@ The conclusion about `S` follows by adding 1 and 2 for all board columns, since 
 
 **Theorem.** If `h >= 4` and `n >= 4` are both not a multiple of 3, no group on a board of height `h` and width `n` has more liberties than the formula.
 
-*Proof.* Take a group on this board, with the last front F. By the same rules as in lemma 5, at the right edge every stone of F wastes 1 more and every open point 2. The group has 1 chain. So 2 times its waste is `S(n) + 2n - 2 + 2s + 4u`. By lemma 20 this is at least `2n + 2h`, or `2n + 2h - 2` if `h` and `n` are both 1 more than a multiple of 3. That is 2 times the waste of the formula. By lemma 1 a group with more liberties has less waste. ∎
+*Proof.* Take a group on this board, with the last front F. By lemma 5, at the right edge every stone of F wastes 1 more and every open point 2. The group has 1 chain. So 2 times its waste is `S(n) + 2n - 2 + 2s + 4u`. By lemma 20 this is at least `2n + 2h`, or `2n + 2h - 2` if `h` and `n` are both 1 more than a multiple of 3. That is 2 times the waste of the formula. By lemma 1 a group with more liberties has less waste. ∎
 
 It does not matter how the table was found. (1, 2 and 3 are a set of linear inequalities for the numbers in the table and for the lowest sums in each situation. These were solved with linear programming, and the solution happens to have whole numbers. With only the last 2 points of a front there is no solution.)
 
