@@ -67,8 +67,14 @@ inline void GroupCounter::print_header() const {
 }
 
 inline void GroupCounter::print_width(GroupSearch const& search, GroupSearch::BestGroups const& best) const {
-    printf(" width %2d:%4d, %20s group%s (%6.1f s,%10zu columns,%9.0f KiB)\n",
-           search.width(), best.liberties, to_string(best.count).c_str(), best.count == 1 ? " " : "s",
+    // Without --width the search stops long before width 100
+    int const nr_width_digits = std::max<int>(2, std::to_string(options_.width).size());
+    int const nr_liberties_digits = std::max<int>(3, std::to_string(formula_liberties(height_, solution_width())).size());
+    // On wide boards the number of groups can have as many digits as the highest 128 bits number
+    int const nr_count_digits = options_.width > 30 ? 39 : 20;
+    printf(" width %*d: %*d, %*s group%s (%6.1f s,%10zu columns,%9.0f KiB)\n",
+           nr_width_digits, search.width(), nr_liberties_digits, best.liberties,
+           nr_count_digits, to_string(best.count).c_str(), best.count == 1 ? " " : "s",
            seconds() - start_, search.nr_columns(), peak_megabytes() * 1024);
     fflush(stdout);
 }

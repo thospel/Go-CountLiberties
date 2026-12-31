@@ -54,6 +54,20 @@ inline double peak_megabytes() {
     return usage.ru_maxrss / 1024.;
 }
 
+// Time since start and memory, with the same length on every line of output
+inline std::string time_and_memory(double start) {
+    char text[100];
+    snprintf(text, sizeof text, "(%8.2f s, %6.0f MB)", seconds() - start, peak_megabytes());
+    return text;
+}
+
+// With spaces in front, so that text after numbers with up to nr_digits digits lines up
+inline std::string aligned(long number, int nr_digits = 2) {
+    std::string const text = std::to_string(number);
+    int const nr_spaces = nr_digits - static_cast<int>(text.size());
+    return std::string(std::max(nr_spaces, 0), ' ') + text;
+}
+
 // The last known point of every row, and the waste up to there
 struct Column {
     // Rows with a stone
