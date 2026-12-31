@@ -49,11 +49,11 @@ Other heights, from 7 up:
 | height | time | memory |
 |---|---|---|
 | 16 | 0.6 s | 18 MB |
-| 19 | 3 s | 36 MB |
-| 20 | 7 s | 63 MB |
-| 22 | 26 s | 0.12 GB |
-| 23 | 68 s | 0.23 GB |
-| 25 | 6 minutes | 0.6 GB |
+| 19 | 2.5 s | 42 MB |
+| 20 | 6 s | 70 MB |
+| 22 | 23 s | 0.15 GB |
+| 23 | 57 s | 0.27 GB |
+| 25 | 5.6 minutes | 0.7 GB |
 
 Of this only a small part is for the widths that are a multiple of 3. The program does these first, from width 6 up, and shows that result separately. With `--only_multiples_of_3` it does nothing else. That is possible for much higher boards:
 
@@ -68,7 +68,7 @@ Of this only a small part is for the widths that are a multiple of 3. The progra
 | 32 | 0.9 s | 93 MB |
 | 40 | 8 s | 0.8 GB |
 
-For the heights in the table above this one long lists of columns are stored in files in the current directory. `--list_directory` chooses another directory, and with `--list_directory ""` they stay in memory. The files are never visible and disappear when the program stops, also after a crash. `--less_memory` uses less memory, but it takes more time: height 22 in 40 s with 0.08 GB, height 23 in 110 s with 0.12 GB and height 25 in 10 minutes with 0.3 GB.
+For the heights in the table above this one long lists of columns are stored in files in the current directory. `--list_directory` chooses another directory, and with `--list_directory ""` they stay in memory. The files are never visible and disappear when the program stops, also after a crash. `--less_memory` uses less memory, but it takes more time: height 22 in 29 s with 0.10 GB, height 23 in 92 s with 0.15 GB and height 25 in 8.4 minutes with 0.4 GB.
 
 By default the program uses all processors. `--threads` leaves some for other programs. On a computer that does nothing else `OMP_WAIT_POLICY=active ./prove_liberties ...` can be a few percent faster, but it is more than 10 times slower if other programs also use the processors.
 
@@ -191,13 +191,13 @@ These are the numbers for square boards:
 | 11x11 | 74 | 14,394,216 | 3,554,000 | 0.1 s | 6 MB |
 | 12x12 | 92 | 36 | 16 | 0.1 s | 7 MB |
 | 13x13 | 105 | 61,506,408 | 13,400,336 | 0.1 s | 11 MB |
-| 14x14 | 122 | 4,201,725,752 | 882,342,944 | 0.3 s | 21 MB |
-| 15x15 | 145 | 36 | 16 | 0.4 s | 45 MB |
-| 16x16 | 161 | 13,002,829,400 | 2,376,303,680 | 1.3 s | 107 MB |
-| 17x17 | 182 | 1,230,555,680,076 | 221,260,209,424 | 2.9 s | 264 MB |
-| 18x18 | 210 | 36 | 16 | 4.3 s | 683 MB |
-| 19x19 | 229 | 2,955,604,041,320 | 452,298,914,640 | 14 s | 1.7 GB |
-| 20x20 | 254 | 356,053,501,796,272 | 54,765,931,337,248 | 32 s | 4.4 GB |
+| 14x14 | 122 | 4,201,725,752 | 882,342,944 | 0.3 s | 22 MB |
+| 15x15 | 145 | 36 | 16 | 0.3 s | 49 MB |
+| 16x16 | 161 | 13,002,829,400 | 2,376,303,680 | 1.1 s | 114 MB |
+| 17x17 | 182 | 1,230,555,680,076 | 221,260,209,424 | 2.7 s | 275 MB |
+| 18x18 | 210 | 36 | 16 | 3.8 s | 733 MB |
+| 19x19 | 229 | 2,955,604,041,320 | 452,298,914,640 | 12 s | 1.7 GB |
+| 20x20 | 254 | 356,053,501,796,272 | 54,765,931,337,248 | 30 s | 4.3 GB |
 
 (4 cores of a 2.1 GHz Xeon. The time and memory are for `--count`, which also does all smaller widths and at least 1 larger one.) Almost all memory is for the [limits](#the-limits). It grows about 2.5 times for every next height.
 
@@ -726,6 +726,7 @@ This changes nothing in what is proven:
 - A long list is divided into parts by the stones of its columns in the bottom rows. A board column is added to one part at a time. Columns from different parts stay different until these rows are reached, so nearly no work is done twice. The results are merged, and equal and covered columns are dropped once more.
 - With `--less_memory` the groups of right parts are used in portions of 95. For each portion the last board column is added again to the complete list, looking ahead only to the groups in that portion, and the result is only matched with these. Every right part is in one portion, so every combination is still tried. The tables for looking ahead then stay small. The groups are also finer (the number of stones in a strip is not divided by 2), and lists are divided into smaller parts.
 - Lists are stored as the differences between sorted columns, and long ones are in files.
+- The columns that are being worked on, and the limits of `--count`, are in blocks of 16 GB of address space. Only the pages of a block that are written use memory. When a list is not needed anymore, the next list uses its block again. So the threads seldom have to wait for new memory from the system. If the system does not let programs reserve more memory than there is (`/proc/sys/vm/overcommit_memory` is 2), or there is a limit from `ulimit -v` or `ulimit -d`, the program uses normal memory. That takes a bit more time.
 
 ## 9. All boards with no side that is a multiple of 3
 

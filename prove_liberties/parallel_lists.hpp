@@ -15,18 +15,40 @@
 
 #include <omp.h>
 
-// Lets a std::vector<T>(size) leave its elements without a value, instead of setting
-// them to 0 with 1 thread
+#include "memory_blocks.hpp"
+
+// For a std::vector<T>. The memory comes from MemoryBlocks if there are many elements.
+// std::vector<T>(size) leaves its elements without a value, instead of setting them to 0
+// with 1 thread
 template <class T>
-struct WithoutValueAllocator : std::allocator<T> {
+struct LongListAllocator : std::allocator<T> {
     template <class Other>
-    struct rebind { typedef WithoutValueAllocator<Other> other; };
+    struct rebind { typedef LongListAllocator<Other> other; };
+
+    T* allocate(size_t nr_elements) {
+        if (!uses_blocks(nr_elements)) return std::allocator<T>::allocate(nr_elements);
+        return static_cast<T*>(MemoryBlocks::get().take(nr_elements * sizeof(T)));
+    }
+    void deallocate(T* place, size_t nr_elements) {
+        if (uses_blocks(nr_elements)) MemoryBlocks::get().give_back(place, nr_elements * sizeof(T));
+        else std::allocator<T>::deallocate(place, nr_elements);
+    }
+    static bool uses_blocks(size_t nr_elements) {
+        return nr_elements >= MemoryBlocks::LEAST_BYTES / sizeof(T) && MemoryBlocks::get().is_used();
+    }
     template <class Other>
     void construct(Other* place) { ::new(static_cast<void*>(place)) Other; }
 };
 
 template <class T>
-using LongList = std::vector<T, WithoutValueAllocator<T>>;
+using LongList = std::vector<T, LongListAllocator<T>>;
+
+// Prepares an empty list for at most this many elements, if space that stays unused
+// costs nothing. So the list never has to move while it grows
+template <class T>
+void reserve_most(LongList<T>& list, size_t most_elements) {
+    if (list.get_allocator().uses_blocks(most_elements)) list.reserve(most_elements);
+}
 
 // All parts in one list. The parts become empty
 template <class T>

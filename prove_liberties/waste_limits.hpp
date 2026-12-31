@@ -174,6 +174,8 @@ inline WasteLimits::WasteLimits(int height, int first_width, int last_width, int
                 (numbers_.end(nr_known, FrontPoint::STONE) - numbers_.begin(nr_known, FrontPoint::STONE)) *
                 (numbers_.end(height - nr_known, FrontPoint::STONE) - numbers_.begin(height - nr_known, FrontPoint::STONE)) : 0;
             column.joined.emplace_back(nr_joined);
+            for (Limits* limits: {&column.normal.back(), &column.joined.back()})
+                prefer_huge_pages(limits->data(), limits->size());
         }
         // Without last width these are used before they are calculated
         std::fill(column.normal[0].begin(), column.normal[0].end(), IMPOSSIBLE);
