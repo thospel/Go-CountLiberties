@@ -25,11 +25,11 @@ This file also has 3 proofs for all sizes at once. Together they cover every boa
 
 So if the proof for 1 side is wrong, the one for 2 sides is not a proof either. The one for no side does not depend on the others.
 
-Boards with a side of 1, 2 or 3 have [their own formulas](../README.md). These are proven in [part 7 of PROOF.md](PROOF.md#7-boards-with-a-side-of-1-2-or-3), and also by running `count_liberties` for the heights 1, 2 and 3, since that proves its result for every width. The 3 proofs here do not cover them.
+Boards with a side of 1, 2 or 3 have [their own formulas](../README.md). These are proven in [part 7 of PROOF.md](PROOF.md#7-boards-with-a-side-of-1-2-or-3), and also by running `./prove_liberties --count 1 2 3`, since that proves its result for every width. The 3 proofs here do not cover them.
 
 **These 3 proofs have been checked independently and no mistakes were found, but no other person has reviewed them yet.** For the heights where the search has been done it is an independent check of them.
 
-It needs g++ with OpenMP, nothing else. Perl and the rest of this repository are not used. `./prove_liberties --help` shows the options.
+It needs g++ with OpenMP, and `make test` also needs python 3. `./prove_liberties --help` shows the options.
 
 Heights that are a multiple of 3:
 
@@ -175,7 +175,7 @@ For example:
      width  9:  39,                   18 groups (   0.0 s,        92 columns,     4336 KiB)
       General rule for width >= 4: 16 [+4 +6 +3] (4 * 0.0s user, 0.0s real)
 
-The lines have the same meaning as [those of `count_liberties`](../README.md#output), but the *revision* is only a hash of the sources of this program. The general rule is about the number of liberties. There is no such simple rule for the number of groups.
+The [main README](../README.md#output) explains these lines. The general rule is about the number of liberties. There is no such simple rule for the number of groups.
 
 These are the numbers for square boards:
 
@@ -272,7 +272,34 @@ If any group on a board beats the formula, then so does a group with the maximum
 - its neighbour one row inwards is a stone;
 - the points at its left and right are on the board, and are liberties that touch no other stone.
 
-*Proof.* The comment about `PRUNE_SIDES` at the start of `CountLiberties.xs` shows two things for these groups. A stone the group can do without (the others stay connected) has at least 2 liberties that touch no other stone. And no two stones are next to each other in the top or bottom row. So a stone there only touches the stone one row inwards, and the group can do without it. It therefore has 2 liberties for itself, and only the points at its left and right can be these. ∎
+*Proof.* A liberty is *private* to a stone if no other stone touches it. In the drawings `X` is a stone, `L` a liberty, `.` an empty point, `?` can be anything and the line is the edge of the board. They show the top row. The bottom row is the mirror image.
+
+*A stone the group can do without (the others stay connected) has at least 2 private liberties.* Without this stone its point becomes a liberty, and only its private liberties are lost. So if it has none there would be more liberties, and if it has 1 there would be as many with one stone less.
+
+*No two stones are next to each other in the top row.* Suppose there are, and take a series of at least 2 adjacent stones there that is as long as possible.
+
+- If no stone of the series has a stone below it, the series is the complete group. One row lower it would have as many liberties below and beside it, and also those in the top row. So the group does not have the maximum.
+- If some stone of the series has a stone below it, but the stone at one end does not, let that be the right end. This last stone only touches the stone at its left, so the group can do without it. It therefore has 2 private liberties: the points at its right and below it. The point `?` is empty, since a stone there would touch the liberty below the last stone.
+
+      -----
+      XXXXL
+      XLLL?
+
+  If `?` is a liberty, move the last stone there. If it is not, move all stones of the series at the right of the last one that has a stone below it one row down:
+
+      -----          -----              -----          -----
+      XXXXL  becomes XXXLL              XXXXL  becomes XLLL.
+      XLLLL          XLLLX              XLLL.          XXXXL
+
+  Both ways the group stays connected and has at least as many liberties and the same number of stones, but fewer in the top row.
+- If both ends have a stone below them and the second stone of the series has one too, the first 2 stones and the 2 stones below them form a square. Then the group can do without the left end, because the other 3 stones of the square stay connected. But the left end has at most 1 private liberty, the point at its left.
+- If both ends have a stone below them and the second stone has none, move all stones between the left end and the next stone of the series that has a stone below it one row down. The group stays connected and has at least as many liberties and the same number of stones, but fewer in the top row:
+
+      -----          -----
+      XXXXX  becomes XLLLX
+      XLLLX          XXXXX
+
+So a stone in the top row only touches the stone one row inwards, and the group can do without it. It therefore has 2 private liberties, and only the points at its left and right can be these. ∎
 
 ## 3. Columns
 
