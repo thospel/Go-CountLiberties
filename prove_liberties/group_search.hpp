@@ -239,6 +239,8 @@ inline void GroupSearch::add_board_column() {
         #pragma omp parallel
         {
             CountedColumns& result = results[omp_get_thread_num()];
+            // An empty point and a stone
+            reserve_most(result, 2 * columns_.size());
             #pragma omp for schedule(dynamic, 256)
             for (size_t i = 0; i < columns_.size(); ++i)
                 add_point(ChainColumn(columns_[i].column), row, [&](ChainColumn const& column) {
