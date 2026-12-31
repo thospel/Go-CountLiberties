@@ -545,7 +545,10 @@ inline void ContactLookAhead::combine(OtherStrips& others, FromTable const* tabl
     for (int i = 0; i < nr_tables; ++i) most_rooms += tables[i].nr_rooms - 1;
     size_t const needed = static_cast<size_t>(most_rooms) * nr_lanes_;
     if (others.wastes.size() < needed) others.wastes = Wastes(needed);
-    Wastes next(nr_tables > 1 ? needed : 0);
+    // Each thread keeps this memory. Allocating large blocks many times is slow if
+    // several threads do it at the same time
+    static thread_local Wastes next;
+    if (nr_tables > 1 && next.size() < needed) next = Wastes(needed);
     others.lowest_room = tables[0].lowest_room;
     others.nr_rooms = tables[0].nr_rooms;
     memcpy(others.wastes.get(), tables[0].wastes, static_cast<size_t>(others.nr_rooms) * nr_lanes_);
