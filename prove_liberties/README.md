@@ -105,7 +105,7 @@ That a group with as many liberties as the formula exists is shown by the patter
 
 # Counting the best groups
 
-The option `--count` uses a search for heights from 1 to 24. This search knows which stones are connected, so everything it finds is a real group.
+The option `--count` uses a search for heights from 1 to 24. This search knows which stones are connected, so everything it finds is one connected group.
 
 For width 1, 2, 3 and so on it gives the highest number of liberties and the number of groups that have as many. Groups that are the same after turning or mirroring the board are counted separately. It continues until it has done the square board and has found a rule for the number of liberties on every wider board. It does not assume that the formula is right. So if the numbers of liberties are those of the formula, that is a proof of the formula for this height and every width.
 
@@ -118,17 +118,17 @@ It can be combined with
 For example:
 
     $ ./prove_liberties --count 7
-    git revision 35d0b9013ce835f02ccc70e56ff3069f801b1e24, parent b6e8da6085dad61553110518fb4a9ed1de54fca6
+    git revision 842972d275244c7ce4025edb4d37e45f055a3717, parent 6747fd3f977bc9379b4b4e9c09ce4a0b7ffea3e5
     Height =  7, 7x7 will be in [29, 33], 4 threads
-     width  1:   2,                   15 groups (   0.0 s,        45 columns,     4396 KiB)
-     width  2:   7,                   18 groups (   0.0 s,        21 columns,     4396 KiB)
-     width  3:  14,                    1 group  (   0.0 s,         1 columns,     4396 KiB)
-     width  4:  16,                  126 groups (   0.0 s,        90 columns,     4396 KiB)
-     width  5:  20,                 1437 groups (   0.0 s,        52 columns,     4396 KiB)
-     width  6:  26,                   23 groups (   0.0 s,        92 columns,     4396 KiB)
-     width  7:  29,                 2496 groups (   0.0 s,        75 columns,     4396 KiB)
-     width  8:  33,                22504 groups (   0.0 s,        56 columns,     4396 KiB)
-     width  9:  39,                   18 groups (   0.0 s,        92 columns,     4396 KiB)
+     width  1:   2,                   15 groups (   0.0 s,        45 columns,     4336 KiB)
+     width  2:   7,                   18 groups (   0.0 s,        21 columns,     4336 KiB)
+     width  3:  14,                    1 group  (   0.0 s,         1 columns,     4336 KiB)
+     width  4:  16,                  126 groups (   0.0 s,        90 columns,     4336 KiB)
+     width  5:  20,                 1437 groups (   0.0 s,        52 columns,     4336 KiB)
+     width  6:  26,                   23 groups (   0.0 s,        92 columns,     4336 KiB)
+     width  7:  29,                 2496 groups (   0.0 s,        75 columns,     4336 KiB)
+     width  8:  33,                22504 groups (   0.0 s,        56 columns,     4336 KiB)
+     width  9:  39,                   18 groups (   0.0 s,        92 columns,     4336 KiB)
       General rule for width >= 4: 16 [+4 +6 +3] (4 * 0.0s user, 0.0s real)
 
 The lines have the same meaning as [those of `count_liberties`](../README.md#output), but the *revision* is only a hash of the sources of this program. The general rule is about the number of liberties. There is no such simple rule for the number of groups.
@@ -173,7 +173,7 @@ At the right edge the waste is known. The groups with the lowest waste have the 
 
 ## The limits
 
-A column is only interesting if some way to add points leads to a group with at least as many liberties as the formula, on a board of some width. Such groups exist, since the patterns in the main README reach the formula. Lemma 1 gives the highest waste such a group can have. So a column can be dropped if its waste plus the lowest waste of all points that can still be added is higher than that.
+Call a group *wanted* if it has at least as many liberties as the formula. With `--cover` it must also cover the board. A column is only useful if some way to add points leads to a wanted group, on a board of some width. Every board has wanted groups. The patterns in the main README have as many liberties as the formula, and lemma 1 of [PROOF.md](PROOF.md#1-count-stones-instead-of-liberties) turns them into groups that cover the board and have at least as many. The highest waste of a wanted group follows from lemma 1 in [section 1](#1-waste). So a column can be dropped if its waste plus the lowest waste of all points that can still be added is higher than that.
 
 **Waste of the loops.** Take a column with `k` chains, or `k = 1` if the group is finished. Look at the stones that are added after it until the group is complete. Such a stone can have a stone at its left, above it, at both sides, or at none of them. Let
 
@@ -186,17 +186,17 @@ At the end there is 1 chain, so `k + N - (J - L) = 1`. That is `L = J - N - (k-1
 
     2L = 3L - L >= 3Q - J + N + (k-1)
 
-So if all added stones waste 1 for each of the `N` stones, `-1` for a stone of the `J`, and 2 instead if it is also one of the `Q`, that plus `k-1` is never more than the real waste of the loops. This no longer depends on which stones are connected.
+So count a waste of 1 for each of the `N` stones, 2 for each of the `Q` stones, and `-1` for each other one of the `J` stones. The sum of these plus `k-1` is never more than the real waste of the loops, and it does not depend on which stones are connected.
 
 **The calculation.** What remains is the lowest waste that can be added to a front, where the waste for loops is counted in this way. It only depends on the stones and the open points of the front, and on whether the newest point is *joined* (section 3): then a stone below it completes a solid square. The program calculates this for every front before the search starts. It begins at the right edge and goes back one point at a time, and takes the best of a stone and an empty point every time. It does not look at the number of chains, so it also includes possibilities that are not one group. That only makes the limits higher, so no wanted group is dropped.
 
-**Every width.** The program does this for all widths together: after each board column the board can end or continue. Per 3 board columns the highest waste of a wanted group always rises by the same amount. (If the height is a multiple of 3 that is not true for smaller widths that are a multiple of 3. For these the program uses a waste that is too high, which again drops less.) Relative to that waste, the limits for a board column only depend on those for the next one. So as soon as they repeat after 3 board columns, they are known for every width. Widths 1, 2 and 3 have a different formula. They are done apart.
+**Every width.** The program does this for all widths together: after each board column the board can end or continue. Per 3 board columns the highest waste of a wanted group always rises by the same amount. (If the height is a multiple of 3 that is not true for smaller widths that are a multiple of 3. For these the program uses a waste that is too high, which only means that fewer columns are dropped.) Relative to that waste, the limits for a board column only depend on those for the next one. So as soon as they repeat after 3 board columns, they are known for every width. Widths 1, 2 and 3 have a different formula, so the program does a separate search for these.
 
 **The general rule.** The columns after the next board column only depend on the present ones and on the limits. So if the columns after some width are the same as 3 board columns earlier, with a waste that is higher by exactly the amount above, everything repeats from there. The program compares the complete lists of columns.
 
 ## Checks
 
-`test_group_search` compares the numbers with trying every group, on all boards up to 8x8 with at most 25 points. For height 1 it compares them with a formula. On larger boards it checks that they stay the same if the board is turned and if the limits are higher. It also checks that every best group is found equally often.
+`test_group_search` compares the numbers with trying every group, on all boards up to 8x8 with at most 25 points. For height 1 it compares them with a formula. On larger boards it checks that the numbers stay the same if the board is turned, and also if the limits are higher, so that fewer columns are dropped. For heights 1 to 13 it checks that the general rule gives as many liberties as the formula, up to width 60. On some small boards it checks that choosing a random group many times finds every best group about equally often.
 
 # The proof
 
