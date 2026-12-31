@@ -366,7 +366,7 @@ void Prover<Packed>::add_first_board_column(IsKept const& is_kept) {
         columns_.insert(columns_.end(), columns.begin(), columns.end());
         PackedColumns().swap(columns);
     }
-    __gnu_parallel::sort(columns_.begin(), columns_.end(), __gnu_parallel::balanced_quicksort_tag());
+    __gnu_parallel::sort(columns_.begin(), columns_.end());
 }
 
 template <class Packed>
@@ -383,7 +383,7 @@ void Prover<Packed>::add_board_column(IsKept const& is_kept) {
         Packed turned = upside_down(columns_[i]);
         if (turned != columns_[i]) columns_.push_back(turned);
     }
-    __gnu_parallel::sort(columns_.begin(), columns_.end(), __gnu_parallel::balanced_quicksort_tag());
+    __gnu_parallel::sort(columns_.begin(), columns_.end());
 
     // Columns with different stones in the lower half stay different until
     // these rows are reached. So those with the same stones there are handled
@@ -467,7 +467,7 @@ void Prover<Packed>::add_board_column(IsKept const& is_kept) {
         columns_.insert(columns_.end(), part.columns.begin(), part.columns.end());
         PackedColumns().swap(part.columns);
     }
-    __gnu_parallel::sort(columns_.begin(), columns_.end(), __gnu_parallel::balanced_quicksort_tag());
+    __gnu_parallel::sort(columns_.begin(), columns_.end());
 
     nr_added_ = 0;
     for (auto const& result: results) nr_added_ += result.nr_added;
