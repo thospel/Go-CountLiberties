@@ -134,7 +134,7 @@ Since liberties must be an integer that gives
 
     liberties ≤ 33
 
-The lower bound of `29` is based on the group patterns given later in this text. The hypothesis is that these values are optimal, but even if not they at least give a group that realizes that number of liberties.
+The lower bound of `29` is based on the group patterns given later in this text. These values are optimal for every board size, see [Hypothesis](#hypothesis).
 
 Next you get a number of lines like:
 
@@ -411,7 +411,7 @@ Consider m x n boards with `m ≤ n`. We then have as cases:
 
   Running the program for height 3 agrees
 
-* `m≥4` (proven for `m≤24`)
+* `m≥4` (proven, see [PROOF.md](prove_liberties/PROOF.md))
 
   Here we leave the exceptional sizes and have to establish the pattern
 
@@ -573,17 +573,18 @@ Since running the program for all heights up to 24 agrees with these formulas th
 
 ## Hypothesis
 
-My hypothesis is that these cases are optimal for all board sizes (since the patterns given above cover all board sizes, at least seem pretty optimal and indeed **are** optimal up to size 24).
+My hypothesis is that these cases are optimal for all board sizes. This is **proven** for every board by [PROOF.md](prove_liberties/PROOF.md), a proof for human readers with pictures. The same proof is also verified in [Lean 4](lean/README.md). For `m ≤ 3` running the program is a proof too, since that proves its result for all widths.
+
+In graph theory this result gives the size of the smallest connected dominating set of the `m x n` grid graph: `m*n` minus the highest number of liberties. [PROOF.md](prove_liberties/PROOF.md#the-theorem-in-graph-theory) explains why.
 
 A sample implementation in [perl][perl]:
 
 ```perl
 sub liberties {
-    # Hypothesis: This program is valid for any board size
+    # This program is valid for any board size
     my ($m, $n) = @_;
     ($m, $n) = ($n, $m) if $m > $n;
     # So now $m <= $n
-    # This program is certain to be valid for all $m <= 24
     if ($m >= 4) {
         return $m*(2*$n-1)/3 if $m % 3 == 0;
         return $n*(2*$m-1)/3 if $n % 3 == 0;
@@ -598,7 +599,7 @@ sub liberties {
 }
 ```
 
-This code exactly duplicates the results table. In fact it's used in the *count_liberties* program to calculate the lower bound. The lower bound is reached by an actual group, so if the program finds a smaller maximum it stops with a program error. If it finds a larger maximum the program prints a warning that the hypothesis fails and continues. The general rule is compared with the lower bound for all widths, also those that were not calculated. With `--count_chains` a larger maximum is not certain to belong to a single group, so then the program stops with the message `NOT PROVEN` and the height and width where it happened.
+This code exactly duplicates the results table. In fact it's used in the *count_liberties* program to calculate the lower bound. The lower bound is reached by an actual group, and it is proven that no single group has more liberties. So if the program finds another maximum it stops with a program error. The general rule is compared with the lower bound for all widths, also those that were not calculated. With `--count_chains` a larger maximum is not certain to belong to a single group, so then the program stops with the message `NOT PROVEN` and the height and width where it happened.
 
 [perl]: https://www.perl.org/
 [debian]: https://www.debian.org/

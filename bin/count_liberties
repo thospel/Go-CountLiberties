@@ -51,7 +51,7 @@ my $fh_html;
 
 sub lower_bound {
     # The shapes that establish these lower bounds are shown in README.md
-    # Hypothesis: These numbers are exact for any board size
+    # These numbers are exact for any board size, see prove_liberties/PROOF.md
     my ($m, $n) = @_;
     ($m, $n) = ($n, $m) if $m > $n;
     # So now $m <= $n
@@ -68,7 +68,7 @@ sub lower_bound {
     die "Bad call";
 }
 
-# Stop or warn if a maximum is not the lower bound. $source says where the
+# Stop if a maximum is not the lower bound. $source says where the
 # maximum comes from if it was not calculated for exactly this board.
 # If $single_group is false a maximum above the lower bound may not belong to a
 # single group. Then a message about that is returned
@@ -77,29 +77,28 @@ sub compare_with_lower_bound {
 
     my $expect = lower_bound($width, $height);
     $source = defined $source ? " ($source)" : "";
-    # The lower bound is reached by an actual group, so a smaller maximum is a
-    # program error. A larger maximum would show that the hypothesis that the
-    # lower bound is exact is wrong.
+    # The lower bound is reached by an actual group, and it is proven that no
+    # single group has more liberties. So any other maximum for a single group is
+    # a program error
     die sprintf("PROGRAM ERROR: Expected at least %d, got %d for board %dx%d%s\n",
                 $expect, $maximum, $width, $height, $source) if
                     $maximum < $expect;
     return if $maximum == $expect;
     return sprintf("NOT PROVEN: Height %d, width %d gives %d liberties instead of %d%s, but --count_chains can count liberties of stones that are not one group\n",
                    $height, $width, $maximum, $expect, $source) if !$single_group;
-    warn sprintf("HYPOTHESIS FAIL: Expected %d, got %d for board %dx%d%s\n",
-                 $expect, $maximum, $width, $height, $source);
-    return;
+    die sprintf("PROGRAM ERROR: Expected at most %d, got %d for board %dx%d%s\n",
+                $expect, $maximum, $width, $height, $source);
 }
 
-# How to find out if there is a single group with more liberties than the lower
-# bound. A board that is wider than high can be turned
+# How to see which separate groups together have more liberties than a single group
+# can have. A board that is wider than high can be turned
 sub advice_to_check {
     my ($width, $height) = @_;
 
     my $solution_height = max($width, $height);
     return $solution_height > Go::CountLiberties::CountChains->max_height ?
-        "Boards of width $width are too big to check this\n" :
-        "To check if a single group can have that many liberties run: $Script --count_chains --solution $solution_height\n";
+        "Boards of width $width are too big to show these groups\n" :
+        "To see separate groups that together have that many liberties run: $Script --count_chains --solution $solution_height\n";
 }
 
 # Compare the general rule with the lower bound for all widths above $width.
@@ -295,10 +294,12 @@ sub print_boards {
             push @not_proven, "NOT PROVEN: No single group on ${width}x$height has $maximum liberties, so the real maximum is lower\n";
         } else {
             printf("Solution %dx%d: %d liberties\n", $width, $height, $maximum);
-            # Warns if this group is better than expected
-            compare_with_lower_bound($maximum, $width, $height, 1);
         }
         print @$_, EDGE, "\n" for @{$shapes{$width}};
+        # Stops if this group is better than possible. The board that is already
+        # printed helps to find the error
+        compare_with_lower_bound($maximum, $width, $height, 1) if
+            !$is_several_groups{$width};
     }
     # Columns that are kept in memory do not wait for a disk
     my $disk_wait = $solution_directory eq "" ? "" :
