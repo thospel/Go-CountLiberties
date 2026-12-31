@@ -1,6 +1,6 @@
 # prove_liberties
 
-This program proves, for one board height, that no group on any board of that height has more liberties than the [formula](../README.md#hypothesis) says. It covers every width from the height up. If the height is a multiple of 3 it is much faster, and it also covers the width that is 1 less (odd heights) or the widths that are 1 and 2 less (even heights). For example height 30 covers every width from 28 up.
+This program proves, for one board height, that no group on any board of that height has more liberties than the [formula](../README.md#hypothesis) says. It covers every width from the height up. If the height is a multiple of 3 it is much faster, and it also covers the width that is 1 less (odd heights) or the widths that are 1 and 2 less (even heights). For example height 30 covers every width from 28 up. If the height is not a multiple of 3 it also covers the smaller widths that are a multiple of 3, from 6 up.
 
     make
     ./prove_liberties 18
@@ -32,14 +32,26 @@ Other heights, from 7 up:
 | 23 | 68 s | 0.23 GB |
 | 25 | 6 minutes | 0.6 GB |
 
-For these heights long lists of columns are stored in files in the current directory. `--list_directory` chooses another directory, and with `--list_directory ""` they stay in memory. The files are never visible and disappear when the program stops, also after a crash. `--less_memory` uses less memory, but it takes more time: height 22 in 40 s with 0.08 GB, height 23 in 110 s with 0.12 GB and height 25 in 10 minutes with 0.3 GB.
+Of this only a small part is for the widths that are a multiple of 3. The program does these first, from width 6 up, and shows that result separately. With `--only_multiples_of_3` it does nothing else. That is possible for much higher boards:
+
+    ./prove_liberties --only_multiples_of_3 31
+
+| height | time | memory |
+|---|---|---|
+| 23 | 0.2 s | 13 MB |
+| 31 | 0.6 s | 57 MB |
+| 32 | 0.9 s | 93 MB |
+| 40 | 8 s | 0.8 GB |
+
+For the heights in the table above this one long lists of columns are stored in files in the current directory. `--list_directory` chooses another directory, and with `--list_directory ""` they stay in memory. The files are never visible and disappear when the program stops, also after a crash. `--less_memory` uses less memory, but it takes more time: height 22 in 40 s with 0.08 GB, height 23 in 110 s with 0.12 GB and height 25 in 10 minutes with 0.3 GB.
 
 By default the program uses all processors. `--threads` leaves some for other programs. On a computer that does nothing else `OMP_WAIT_POLICY=active ./prove_liberties ...` can be a few percent faster, but it is more than 10 times slower if other programs also use the processors.
 
-For heights that are a multiple of 3 `--solution` also shows a group with as many liberties as the formula, on the square board. `--width` chooses another width, with the same lower limit as the proof:
+`--solution` also shows a group with as many liberties as the formula, on the square board. `--width` chooses another width, with the same lower limit as the proof:
 
     ./prove_liberties --solution 27
     ./prove_liberties --solution --width 28 30
+    ./prove_liberties --solution --only_multiples_of_3 --width 33 31
 
 | board | proof and solution | memory |
 |---|---|---|
@@ -49,10 +61,20 @@ For heights that are a multiple of 3 `--solution` also shows a group with as man
 | 36x36 | 56 s | 0.5 GB |
 | 39x39 | 3.6 minutes | 1.1 GB |
 
+For heights that are not a multiple of 3 it needs less time and memory than the proof, which is done first:
+
+| board | only the solution | memory |
+|---|---|---|
+| 19x19 | 1 s | 25 MB |
+| 22x22 | 5 s | 60 MB |
+| 23x23 | 12 s | 0.13 GB |
+| 25x25 | 35 s | 0.14 GB |
+| 33x31 | 0.1 s | 83 MB |
+
 What it does not do:
 
-- Smaller widths are not covered. The board can be turned a quarter: height 27 and width 20 is covered by height 20 and width 27.
-- It shows no boards for heights that are not a multiple of 3. Use `count_liberties --count_chains --solution <height>` for these.
+- Other smaller widths are not covered. The board can be turned a quarter: height 27 and width 20 is covered by height 20 and width 27.
+- Boards with a side of less than 6 are not covered, except 4x6 and 5x6.
 
 That a group with as many liberties as the formula exists is shown by the patterns in the main README. So together with this proof the formula is exact.
 
@@ -222,6 +244,8 @@ The search only has columns, not boards. And something it finds may be several g
 
 After the left edge is reached the board is turned by 180 degrees. The complete left part is then known, with its real chains, and Y is replaced by real board columns in the same way.
 
+Heights that are not a multiple of 3 use the same steps, but they start from other sets of columns. See [Showing a group](#showing-a-group).
+
 A step does not use which column led to which other one. It is also not necessary that `w(X)` is the waste of the real part: that can be higher than the stored waste, because only the lowest one of equal columns is stored.
 
 **Less to try.** Since the stones are known it is also known which ones are connected. This excludes much:
@@ -238,7 +262,7 @@ What is shown is not based on this proof. Before a board is shown the program ch
 
 ## 8. Other heights
 
-From here on `h` is at least 7 and not a multiple of 3, and `n >= h`. Lemmas 1 to 5 do not use that `h` is a multiple of 3, so they are true here too. But the waste of the formula now grows with the width: the best groups waste about 1 per board column. Therefore the lowest half of a group has no fixed limit, and everything below is about the **relative waste**: the waste minus the number of complete board columns.
+From here on `h` is at least 7 and not a multiple of 3, and `n >= h`. ([Widths that are a multiple of 3](#widths-that-are-a-multiple-of-3) is about smaller widths too.) Lemmas 1 to 5 do not use that `h` is a multiple of 3, so they are true here too. But the waste of the formula now grows with the width: the best groups waste about 1 per board column. Therefore the lowest half of a group has no fixed limit, and everything below is about the **relative waste**: the waste minus the number of complete board columns.
 
 **The budget.** With lemma 1 a group beats the formula exactly if its waste is at most `n + B(n)`, with
 
@@ -443,6 +467,47 @@ At the end many left parts are put against many right parts. Both are ordered in
 
 This drops nothing that is needed: the cost of lemma 5 is the cost of all rows, plus 2 for each stretch above the first `k+k'-1`. By lemma 17 there are at least that many stretches. So no part of the cost is negative.
 
+### Widths that are a multiple of 3
+
+If the width is a multiple of 3 the budget is `n - 1`, so `B(n) = -1`. That is much lower than for other widths. So the program does a separate search for the widths `n >= 6` that are a multiple of 3, with `B = -1` everywhere. The limits are then `X = B+2 = 1` for left parts and `2B+1-X = -2` for right parts, and nearly all columns are dropped. The heights are the same, so `h` is at least 7 and not a multiple of 3. The width can be smaller than the height: the formula gives `L = n(2h-1)/3` for these widths, whichever side is longer.
+
+Suppose that a group beats the formula on such a board. Let H be a lean group on that same board. (So `n` does not have to be the lowest width with such a group.) `a`, `k`, `r` and `p` are defined as before. The only proof that uses other widths, or `n >= h`, is that of lemma 9. This takes its place:
+
+**Lemma 18.** H has a stone in every board column `c` with `2 <= c < n`, and `k(c) <= r(c)` for every `c` with `1 <= c < n`.
+
+*Proof.* Suppose there is no stone in board column `c`. H is connected, so it is completely at one side of it. Turn H if necessary, so that it is at the left. Let `f` be the first board column with a stone and `l` the last one, so `l <= n-2`. All board columns from `f` to `l` have a stone.
+
+First a lower limit for `p(f)`. Let board column `f` have `s` stones in `r` series. There are at least `r-1` points between the series, so `h-s >= r-1`. There are `r` chains in the first `f` board columns.
+
+- If `f = 1` each stone is against the edge, so `a(1) >= s-1` and `p(1) >= 2(s-1) + 2r - r >= 1`.
+- If `f >= 2` the points in board column `f-1` that are not next to a stone waste 2 each, and so do all points in the ones before it. So `a(f) >= 2(h-s) + 2h(f-2) - f`. That is lowest for `f = 2`, so `p(f) >= 4(h-s) - 4 + 2r - r >= 5r - 8 >= -3`.
+
+The proof of lemma 10 for the board columns `f` to `l` only uses that these have a stone, so `p(l) >= p(f) - 3 >= -6`. After board column `l` nothing is connected anymore, so `k(l) = 1`. With `r(l) >= 1` this gives `2a(l) = p(l) - 2 + r(l) >= -7`. Everything after board column `l` wastes at least 0, except that all points of board columns `l+2` to `n` touch no stone and waste 2 each. So the relative waste of the complete group is at least
+
+    a(l) + 2h(n-l-1) - (n-l) >= -3.5 + 2h - 2 > -1
+
+because `n-l >= 2`, and every board column more adds `2h-1`. But the relative waste of H is at most -1. So there is a stone.
+
+If some chain of the first `c` board columns has no stone in the front it is the complete group, and then there is no stone in the front at all. For `c >= 2` that is not possible, and for `c = 1` the front has all stones. So every chain has a stone in the front, and 2 chains are never in the same series. ∎
+
+Lemma 10 to 17 and their proofs are then true with `B = -1`, because they use `n` only by `B(n)` and lemma 9. In the search `t > n/2 >= 3`, so also `t >= 4`. That gives the same theorem: if there is no combination within the budget for any `t > n/2` and `d = n-t` with `n >= 6` a multiple of 3, no group on these boards beats the formula.
+
+At all heights that were tried the list of left parts is empty after 5 board columns. A list that is made from an empty list is also empty, so then everything repeats and no more joining is needed.
+
+### Showing a group
+
+`--solution` needs a real group with as many liberties as the formula. Such a group wastes 3 more than one that beats it, so it is not necessarily in the lists of the proof. Doing the complete search with a budget that is 3 higher takes much longer than the proof. But one group is enough, so this search may miss groups:
+
+- It only does the width that is asked for, and only cuts it in the middle. So it only needs lists for up to half of the width.
+- The budget is `B(n) + 3`. But the limit for both halves is only `B(n)` at first. If that finds no real group the limit is raised by 1 and the search is repeated, until the limit is `B(n) + 5`, the one of the complete search.
+- Joining stops as soon as a real group is found.
+
+For each left column that fits against some right part the program goes back as in section 7. The sets of columns are the lists for the left part, including those of the 2 board columns that are added for joining, and the lists for the right part. All columns in a list were made from columns in the list before it. So there is always a next step, also if covered columns were dropped. But it can end in several groups that are counted as one, and then the next possibility is tried.
+
+It is not proven that this always finds a group. If it doesn't, the program says so. As for multiples of 3 the board that is shown is checked by looking only at the stones.
+
+If the proof finds a combination that beats the formula the same search is done with the budget `B(n)`. If that finds a real group the formula is wrong. If not, nothing is proven: the search can miss groups.
+
 ### Memory
 
 This changes nothing in what is proven:
@@ -453,10 +518,10 @@ This changes nothing in what is proven:
 
 # Testing
 
-`make test` runs `check_lowest_change` (see lemma 10), some heights normally and some with `--solution`, and does two other things:
+`make test` runs `check_lowest_change` (see lemma 10), some heights normally and some with `--solution` (the program compares each board it shows with the waste that was found), and does two other things:
 
-- `prove_liberties --equal` uses the waste of the formula as the budget (`h+2` for a multiple of 3, `n + B(n) + 3` for other heights), and looks for exactly that waste. It must find it for every width. For other heights this is done for widths with each of the 3 possible remainders after division by 3. So the limits and looking ahead do not lose the best groups.
+- `prove_liberties --equal` uses the waste of the formula as the budget (`h+2` for a multiple of 3, `n + B(n) + 3` for other heights), and looks for exactly that waste. It must find it for every width. For other heights this is done for widths with each of the 3 possible remainders after division by 3, and also in the separate search for widths that are a multiple of 3. So the limits and looking ahead do not lose the best groups.
 - `test_small_boards` takes all groups on some small boards that have the property of lemma 2. It follows each of them point by point through the rules of the program, and compares with loops, edges and liberties counted directly from the stones. It cuts each group after every board column and checks lemma 5 and 6. It checks that looking ahead never drops the group if the allowed waste is exactly what the group needs, for every part of the board and with 1 to 4 strips. At heights 6 to 21 it checks that looking ahead does not change the columns after half a board (except for finished groups, see lemma 6), compared with only dropping columns with too much waste. And it runs one height with columns of 128 bits, which are normally only used above height 27.
   For going back it uses a higher budget than the program does, but still below `2h` because of lemma 6. That way there are more groups. On small boards going back must find all groups with lemma 2 and at most that waste, compared with trying every board. At heights 6, 9 and 12 groups are also found by starting between a left and a right part, without a board column between them, for each place where both waste little. Each of these must also be found by going back in the normal way.
 
-For heights that are not a multiple of 3 `test_small_boards` also does the search at heights 5, 7 and 8 with a budget that is 3 higher. It takes all groups on some small boards that have the property of lemma 2 and are within that budget, on widths from 3 up. This includes some groups on the board of height 7 and width 8 for which lemma 12 is not true if the limit is 1 lower. Lemma 10, 11 and 12 and looking ahead with the sum are checked for each of these with numbers that are counted from the stones. And for each of these the lists of left parts and of right parts, and the list after adding the 2 board columns for joining, must have a column that is good for the group.
+For heights that are not a multiple of 3 `test_small_boards` also does the search at heights 5, 7 and 8 with a budget that is 3 higher. It takes all groups on some small boards that have the property of lemma 2 and are within that budget, on widths from 3 up. This includes some groups on the board of height 7 and width 8 for which lemma 12 is not true if the limit is 1 lower. Lemma 10, 11 and 12 and looking ahead with the sum are checked for each of these with numbers that are counted from the stones. And for each of these the lists of left parts and of right parts, and the list after adding the 2 board columns for joining, must have a column that is good for the group. The same is done for the search for widths that are a multiple of 3, at heights 4, 5 and 7. Few groups are within that budget, so this is a small test.

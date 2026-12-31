@@ -2,8 +2,8 @@ CXXFLAGS = -std=c++14 -O3 -march=native -fopenmp -Wall -Wextra
 
 all: prove_liberties
 
-HEADERS = board_rules.hpp contact_look_ahead.hpp covered_columns.hpp look_ahead.hpp \
-	lowest_sum.hpp packed_columns.hpp part_matcher.hpp relative_prover.hpp
+HEADERS = board_rules.hpp contact_look_ahead.hpp covered_columns.hpp go_back.hpp \
+	look_ahead.hpp lowest_sum.hpp packed_columns.hpp part_matcher.hpp relative_prover.hpp
 
 prove_liberties: prove_liberties.cpp $(HEADERS)
 	$(CXX) $(CXXFLAGS) -o $@ $<
@@ -24,6 +24,8 @@ test: prove_liberties test_small_boards check_lowest_change
 	./prove_liberties --quiet --equal --less_memory 8 10 17
 	./prove_liberties --quiet --solution 18
 	./prove_liberties --quiet --solution --width 22 24
+	./prove_liberties --quiet --solution 7 8 10 11 13 14 16 17
+	./prove_liberties --quiet --only_multiples_of_3 --solution --width 27 31
 
 clean:
 	rm -f prove_liberties test_small_boards check_lowest_change
