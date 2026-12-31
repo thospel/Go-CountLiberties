@@ -206,7 +206,7 @@ static void test_board_size(int height, int width) {
         ++nr_groups;
         nr_with_edge_stones += (board & edge_rows) != 0;
     }
-    printf("Board %dx%d: %ld groups followed, %ld with stones in the top or bottom row\n",
+    printf("Board %2dx%-2d: %5ld groups followed, %4ld with stones in the top or bottom row\n",
            width, height, nr_groups, nr_with_edge_stones);
 }
 
@@ -226,7 +226,7 @@ struct HalfBoardTest {
             return prover.stones(packed) == 0;
         }), all_columns.end());
         check(prover.columns_ == all_columns, "looking ahead changes the columns after half a board", height, 0, 0);
-        printf("Height %d: %zu columns after half a board\n", height, prover.columns_.size());
+        printf("Height %2d: %3zu columns after half a board\n", height, prover.columns_.size());
     }
 };
 
@@ -287,7 +287,7 @@ struct GoBackTest {
         });
         prover.go_back_from_all(find_best, width);
         check(best == lowest, "going back does not find the best group", height, width, 0);
-        printf("Board %dx%d: going back finds all %zu groups (%zu found), lowest waste %d\n",
+        printf("Board %2dx%-2d: going back finds all %3zu groups (%3zu found), lowest waste %5d\n",
                width, height, expected.size(), found.size(), lowest);
     }
 
@@ -310,7 +310,7 @@ struct GoBackTest {
             go_back.search(prover.columns_until(left_width), prover.columns_until(width - left_width));
         for (Stones const& stones: found_by_cut)
             check(found.count(stones), "a group is only found by starting at one place", height, width, 0);
-        printf("Board %dx%d: %zu groups found, %zu of them by starting between two parts\n",
+        printf("Board %2dx%-2d: %5zu groups found, %4zu of them by starting between two parts\n",
                width, height, found.size(), found_by_cut.size());
     }
 };
@@ -570,8 +570,8 @@ struct RelativeProverTest {
                 expect(has_good(joined[left_width], left[left_width], height), "no good column after joining");
             }
         }
-        printf("Height %d, widths %d to %d%s: %ld groups for the lemmas of other heights, %ld with a right part\n",
-               height, first_width, last_width, search.only_multiples_of_3 ? ", only multiples of 3" : "",
+        printf("Height %2d, widths %d to %2d%-23s %3ld groups for the lemmas of other heights, %3ld with a right part\n",
+               height, first_width, last_width, search.only_multiples_of_3 ? ", only multiples of 3:" : ":",
                nr_groups, nr_with_right_part);
     }
 };
@@ -611,7 +611,7 @@ static void test_lowest_waste(int height, int width) {
         }
         nr_formula += waste == formula_waste;
     }
-    printf("Height %d, width %d: %ld times exactly the number of lemma 20, %ld groups with the waste of the formula\n",
+    printf("Height %2d, width %2d: %7ld times exactly the number of lemma 20, %3ld groups with the waste of the formula\n",
            height, width, nr_equal, nr_formula);
 }
 
@@ -680,7 +680,7 @@ static void test_multiples_of_3(int height, int width) {
                    count_liberties(board, height, width * height) + 2 * height / 3, "lemma 21");
         }
     }
-    printf("Height %d, width %d: %ld groups without a straight board column, %ld copied board columns\n",
+    printf("Height %2d, width %2d: %7ld groups without a straight board column, %6ld copied board columns\n",
            height, width, nr_not_straight, nr_copied);
 }
 

@@ -478,8 +478,8 @@ void Prover<Packed>::add_board_column(IsKept const& is_kept) {
 template <class Packed>
 void Prover<Packed>::print_progress(std::string const& place) const {
     if (is_quiet_) return;
-    printf(" %-28s %11zu columns, %13zu made on the way (%8.2f s, %6.0f MB)\n",
-           (place + ":").c_str(), columns_.size(), nr_added_, seconds() - start_, peak_megabytes());
+    printf(" %-28s %11zu columns, %13zu made on the way %s\n",
+           (place + ":").c_str(), columns_.size(), nr_added_, time_and_memory(start_).c_str());
     fflush(stdout);
 }
 
@@ -494,7 +494,7 @@ void Prover<Packed>::make_first_half_board(bool keeps_before_half) {
             add_first_board_column(is_kept);
         else
             add_board_column(is_kept);
-        print_progress("left part, width " + std::to_string(width));
+        print_progress("left part, width " + aligned(width));
         if (keeps_before_half && width < half_width_) before_half_.push_back(columns_);
     }
 }
@@ -507,7 +507,7 @@ void Prover<Packed>::make_half_boards(bool keeps_before_half) {
     for (int width = half_width_; !period_; ++width) {
         if (width > half_width_) {
             add_board_column([&](Column const& column, int) { return column.waste <= limit_; });
-            print_progress("left part, width " + std::to_string(width));
+            print_progress("left part, width " + aligned(width));
         }
         for (size_t i = 0; i < half_boards_.size(); ++i)
             if (half_boards_[i] == columns_) period_ = half_boards_.size() - i;
@@ -539,7 +539,7 @@ bool Prover<Packed>::has_narrow_right_side(PackedColumns const& left_columns, Lo
         add_board_column([&](Column const& column, int row) {
             return look_ahead.can_finish(column, row, budget_);
         });
-        print_progress("right part, board column " + std::to_string(width));
+        print_progress("right part, board column " + aligned(width));
     }
     return std::any_of(columns_.begin(), columns_.end(), [&](Packed packed) {
         Column column = unpack(packed);
@@ -628,15 +628,15 @@ bool Prover<Packed>::run() {
     }
     if (finds_equal_)
         printf(finds_all ?
-               "Height %d: finds as many liberties as the formula for every width from %d up" :
-               "Height %d: PROGRAM ERROR, does not find as many liberties as the formula for every width from %d up",
+               "Height %2d: finds as many liberties as the formula for every width from %2d up" :
+               "Height %2d: PROGRAM ERROR, does not find as many liberties as the formula for every width from %2d up",
                height_, first_width(height_));
     else
         printf(finds_any ?
-               "Height %d: NOT PROVEN for every width from %d up" :
-               "Height %d: PROVEN, no group has more liberties than the formula for any width from %d up",
+               "Height %2d: NOT PROVEN for every width from %2d up" :
+               "Height %2d: PROVEN, no group has more liberties than the formula for any width from %2d up",
                height_, first_width(height_));
-    printf(" (%.2f s, %.0f MB)\n", seconds() - start_, peak_megabytes());
+    printf(" %s\n", time_and_memory(start_).c_str());
     if (!finds_equal_ && !finds_any)
         printf("  %s (%s)\n", GeneralRule::of_formula(height_, first_width(height_)).text().c_str(), used_time(start_, start_user_).c_str());
     return finds_equal_ ? finds_all : !finds_any;
@@ -660,7 +660,7 @@ void Prover<Packed>::go_back_from_all(GoBack<CompleteColumns>& go_back, int widt
             add_board_column([&](Column const& column, int row) {
                 return look_ahead.can_finish(column, row, budget_);
             });
-            print_progress("right part, board column " + std::to_string(i + 1));
+            print_progress("right part, board column " + aligned(i + 1));
             after_left[i] = columns_;
             left.emplace_back(*this, after_left[i]);
         }
@@ -686,7 +686,7 @@ bool Prover<Packed>::show_equal(int width) {
     });
     go_back_from_all(go_back, width);
     if (best.empty()) {
-        printf("Height %d: PROGRAM ERROR, does not find a group with as many liberties as the formula for width %d\n",
+        printf("Height %2d: PROGRAM ERROR, does not find a group with as many liberties as the formula for width %d\n",
                height_, width);
         return false;
     }
@@ -850,7 +850,7 @@ static bool prove_other_height(int height, OtherHeightsOptions const& options) {
     }
     if (is_expected) {
         if (show_group<Packed>(height, true, options)) return true;
-        printf("Height %d: PROGRAM ERROR, does not find a group with as many liberties as the formula for width %d\n",
+        printf("Height %2d: PROGRAM ERROR, does not find a group with as many liberties as the formula for width %d\n",
                height, options.solution_width);
     } else if (show_group<Packed>(height, false, options))
         printf("The formula is WRONG for %dx%d. The group above has more liberties\n", options.solution_width, height);

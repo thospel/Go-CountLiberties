@@ -336,7 +336,7 @@ static long check_all(int height, int width) {
         printf("No group on %dx%d has as many liberties as the theorem says\n", height, width);
         ++nr_mistakes;
     }
-    printf("%dx%d: all ways to put stones, %ld mistakes\n", height, width, nr_mistakes);
+    printf("%2dx%-2d: all ways to put stones, %ld mistakes\n", height, width, nr_mistakes);
     return nr_mistakes;
 }
 
@@ -367,7 +367,7 @@ static long check_random(int height, int width, int nr_groups) {
         least = std::min(least, board.count_stones());
         nr_mistakes += report(board, find_mistake(board));
     }
-    printf("%dx%d: %d random groups, %ld mistakes, at least %d stones, the lowest possible number is %d\n",
+    printf("%2dx%-2d: %d random groups, %ld mistakes, at least %2d stones, the lowest possible number is %2d\n",
            height, width, nr_groups, nr_mistakes, least, lowest_stones(height, width));
     return nr_mistakes;
 }
