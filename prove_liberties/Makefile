@@ -8,7 +8,7 @@ PROGRAMS = prove_liberties test_small_boards test_group_search check_lowest_chan
 all: prove_liberties
 
 HEADERS = board_rules.hpp contact_look_ahead.hpp covered_columns.hpp count_groups.hpp general_rule.hpp go_back.hpp \
-	group_search.hpp look_ahead.hpp lowest_sum.hpp packed_columns.hpp \
+	group_search.hpp look_ahead.hpp lowest_sum.hpp packed_columns.hpp parallel_lists.hpp \
 	part_matcher.hpp relative_prover.hpp waste_limits.hpp
 
 # ccache only caches compiling, so linking is a separate step
@@ -39,7 +39,8 @@ FORCE:
 test_small_boards.o: prove_liberties.cpp lowest_waste.hpp \
 	lowest_waste_multiples_of_3.hpp $(HEADERS)
 
-test_group_search.o: count_groups.hpp general_rule.hpp group_search.hpp waste_limits.hpp go_back.hpp board_rules.hpp
+test_group_search.o: count_groups.hpp general_rule.hpp group_search.hpp waste_limits.hpp go_back.hpp board_rules.hpp \
+	parallel_lists.hpp
 
 check_lowest_change.o: board_rules.hpp look_ahead.hpp
 

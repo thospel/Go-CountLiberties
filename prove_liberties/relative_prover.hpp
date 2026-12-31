@@ -72,7 +72,7 @@ class RelativeProver {
 
   private:
     friend struct RelativeProverTest;
-    typedef std::vector<Packed> PackedColumns;
+    typedef LongList<Packed> PackedColumns;
     typedef ColumnList<Packed> List;
 
     // Two parts of a board are joined after adding this number of board columns to
@@ -420,14 +420,7 @@ void RelativeProver<Packed>::add_board_column(List const& list, bool is_first_bo
                 made[omp_get_thread_num()].swap(by_thread);
             }
             PackedColumns().swap(columns);
-            size_t nr_made = 0;
-            for (auto const& by_thread: made) nr_made += by_thread.size();
-            columns.reserve(nr_made);
-            for (auto& by_thread: made) {
-                columns.insert(columns.end(), by_thread.begin(), by_thread.end());
-                PackedColumns().swap(by_thread);
-            }
-            format_.sort_and_merge(columns);
+            columns = format_.sorted_and_merged(made);
             if ((height_ - 1 - row) % ROWS_BETWEEN_DROPS == 0) covered_columns_.erase(columns, row);
         }
         // Of a column and its upside down version one is stored
@@ -549,14 +542,7 @@ auto RelativeProver<Packed>::without_covered(List const& list) const -> List {
             used[slice].shrink_to_fit();
             places[slice].shrink_to_fit();
         }
-        size_t nr_columns = 0;
-        for (auto const& from_slice: used) nr_columns += from_slice.size();
-        PackedColumns columns;
-        columns.reserve(nr_columns);
-        for (auto& from_slice: used) {
-            columns.insert(columns.end(), from_slice.begin(), from_slice.end());
-            PackedColumns().swap(from_slice);
-        }
+        PackedColumns const columns = joined(used);
         std::vector<char> const covered = covered_columns_.find(columns, height_ - 1, [&](Rows stones) {
             return is_judged[stone_counts(stones)] != 0;
         });
@@ -615,12 +601,7 @@ auto RelativeProver<Packed>::without_covered(List const& list) const -> List {
             size_t i = begin[slice];
             list.read_slice(slice, [&](Packed packed) { if (!is_covered[i++]) kept[slice - first].push_back(packed); });
         }
-        PackedColumns columns;
-        for (auto& from_slice: kept) {
-            columns.insert(columns.end(), from_slice.begin(), from_slice.end());
-            PackedColumns().swap(from_slice);
-        }
-        result.append(columns);
+        result.append(joined(kept));
     }
     return result;
 }

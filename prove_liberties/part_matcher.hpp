@@ -25,7 +25,7 @@ class RowTree {
     };
 
     template <class Packed>
-    RowTree(ColumnFormat<Packed> const& format, std::vector<Packed> const& columns, bool turns_upside_down);
+    RowTree(ColumnFormat<Packed> const& format, LongList<Packed> const& columns, bool turns_upside_down);
 
     bool is_empty() const { return columns_.empty(); }
     // The node with the same upper rows and this one in the next row: LIBERTY, OPEN
@@ -45,7 +45,7 @@ class RowTree {
   private:
     // Number is an unsigned integer that is big enough for 3 to the power of the height
     template <class Number, class Packed>
-    void add_columns(ColumnFormat<Packed> const& format, std::vector<Packed> const& columns, bool turns_upside_down);
+    void add_columns(ColumnFormat<Packed> const& format, LongList<Packed> const& columns, bool turns_upside_down);
 
     struct Node {
         // The children follow each other
@@ -60,7 +60,7 @@ class RowTree {
 };
 
 template <class Packed>
-RowTree::RowTree(ColumnFormat<Packed> const& format, std::vector<Packed> const& columns, bool turns_upside_down) {
+RowTree::RowTree(ColumnFormat<Packed> const& format, LongList<Packed> const& columns, bool turns_upside_down) {
     if (format.height() <= 40)
         add_columns<uint64_t>(format, columns, turns_upside_down);
     else if (format.height() <= 80)
@@ -70,7 +70,7 @@ RowTree::RowTree(ColumnFormat<Packed> const& format, std::vector<Packed> const& 
 }
 
 template <class Number, class Packed>
-void RowTree::add_columns(ColumnFormat<Packed> const& format, std::vector<Packed> const& columns, bool turns_upside_down) {
+void RowTree::add_columns(ColumnFormat<Packed> const& format, LongList<Packed> const& columns, bool turns_upside_down) {
     int const height = format.height();
     size_t const nr_columns = columns.size();
     if (nr_columns >= UINT32_MAX) throw std::length_error("Too many columns to match at once");
