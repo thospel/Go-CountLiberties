@@ -764,7 +764,7 @@ static void usage(FILE* file) {
             "  --count        Find the highest number of liberties that a group can have, for each\n"
             "                 width from 1 up, and count the groups that have as many. Groups that\n"
             "                 are the same after turning or mirroring the board are counted\n"
-            "                 separately. This does not use that the formula is right. It\n"
+            "                 separately. This does not assume that the formula is right. It\n"
             "                 continues until the board is square and there is a rule for the\n"
             "                 number of liberties on every wider board. The height must be from 1\n"
             "                 to 24. With --width it stops after that width. With --solution it\n"
