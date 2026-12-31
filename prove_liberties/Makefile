@@ -2,7 +2,7 @@ CXXFLAGS = -std=c++14 -O3 -march=native -fopenmp -Wall -Wextra
 
 all: prove_liberties
 
-HEADERS = board_rules.hpp contact_look_ahead.hpp covered_columns.hpp count_groups.hpp go_back.hpp \
+HEADERS = board_rules.hpp contact_look_ahead.hpp covered_columns.hpp count_groups.hpp general_rule.hpp go_back.hpp \
 	group_search.hpp look_ahead.hpp lowest_sum.hpp packed_columns.hpp \
 	part_matcher.hpp relative_prover.hpp waste_limits.hpp
 
@@ -33,7 +33,7 @@ test_small_boards: test_small_boards.cpp prove_liberties.cpp lowest_waste.hpp \
 	lowest_waste_multiples_of_3.hpp $(HEADERS)
 	$(CXX) $(CXXFLAGS) -o $@ $<
 
-test_group_search: test_group_search.cpp count_groups.hpp group_search.hpp waste_limits.hpp go_back.hpp board_rules.hpp
+test_group_search: test_group_search.cpp count_groups.hpp general_rule.hpp group_search.hpp waste_limits.hpp go_back.hpp board_rules.hpp
 	$(CXX) $(CXXFLAGS) -o $@ $<
 
 check_lowest_change: check_lowest_change.cpp board_rules.hpp look_ahead.hpp
