@@ -22,7 +22,7 @@ for my $option ("", "--count_chains") {
     my ($exit_code, $output) = count_liberties(undef, $option, 1, 12);
     is($exit_code, 0, "Correct rules are accepted $option");
     is(() = $output =~ /General rule/g, 12, "All rules are printed $option");
-    unlike($output, qr/HYPOTHESIS|PROVEN|ERROR/, "No complaints $option");
+    unlike($output, qr/PROVEN|ERROR/, "No complaints $option");
 }
 
 # The maximums for height 4 are 2, 4, 8, 9, 11, 14, 16. If the columns of width 3
@@ -30,13 +30,13 @@ for my $option ("", "--count_chains") {
 my ($exit_code, $output) = count_liberties(2, "--count_chains", 4, 4);
 isnt($exit_code, 0, "Rule that is too high is an error with --count_chains");
 like($output, qr/^NOT PROVEN: Height 4, width 4 gives 12 liberties instead of 9 \(from the general rule\)/m, "Not proven");
-like($output, qr/run: count_liberties --count_chains --solution 4$/m, "Says how to check it");
+like($output, qr/^To see separate groups .* run: count_liberties --count_chains --solution 4$/m, "Says how to see the groups");
 unlike($output, qr/General rule for/, "Rule that is not proven is not printed");
 
 ($exit_code, $output) = count_liberties(2, 4, 4);
-is($exit_code, 0, "Rule that is too high is no error without --count_chains");
-like($output, qr/^HYPOTHESIS FAIL: Expected 9, got 12 for board 4x4 \(from the general rule\)/m, "Hypothesis fails");
-like($output, qr/General rule for/, "Rule is printed");
+isnt($exit_code, 0, "Rule that is too high is an error without --count_chains");
+like($output, qr/^PROGRAM ERROR: Expected at most 9, got 12 for board 4x4 \(from the general rule\)/m, "Program error");
+unlike($output, qr/General rule for/, "Rule that is too high is not printed");
 
 # If width 4 looks the same as width 3 the rule is 1 more for each next width
 ($exit_code, $output) = count_liberties(3, "--count_chains", 4, 4);
