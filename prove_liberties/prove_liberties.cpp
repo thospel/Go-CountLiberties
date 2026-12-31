@@ -868,9 +868,13 @@ static void let_waiting_threads_sleep(char** argv) {
     // Only slower if this fails
 }
 
+// In revision.cpp, which the Makefile writes
+extern char const current_revision[], parent_revision[];
+
 // Runs look, show or count for the heights in the arguments. Gives the exit code
 static int run_group_actions(GroupOptions const& options, char** first_height, char** end_heights) {
     bool is_formula_right = true;
+    if (!options.is_quiet) printf("git revision %s, parent %s\n", current_revision, parent_revision);
     for (char** argument = first_height; argument != end_heights; ++argument) {
         char* end;
         long const height = strtol(*argument, &end, 10);

@@ -6,8 +6,28 @@ HEADERS = board_rules.hpp contact_look_ahead.hpp covered_columns.hpp go_back.hpp
 	group_actions.hpp group_search.hpp look_ahead.hpp lowest_sum.hpp packed_columns.hpp \
 	part_matcher.hpp relative_prover.hpp waste_limits.hpp
 
-prove_liberties: prove_liberties.cpp $(HEADERS)
-	$(CXX) $(CXXFLAGS) -o $@ $<
+prove_liberties: prove_liberties.o revision.o
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
+prove_liberties.o: prove_liberties.cpp $(HEADERS)
+	$(CXX) $(CXXFLAGS) -c -o $@ $<
+
+revision.o: revision.cpp
+	$(CXX) $(CXXFLAGS) -c -o $@ $<
+
+# The revision is a hash of the sources of the program, the parent is the last commit.
+# This is checked on every build, but the file only changes if the hash is different.
+# Without git, or if git does not know these sources, the parent is unknown
+revision.cpp: FORCE
+	@revision=$$(cat Makefile prove_liberties.cpp $(HEADERS) | sha1sum | cut -d " " -f 1); \
+	if ! grep -q "\"$$revision\"" $@ 2>/dev/null; then \
+	    parent=$$(git ls-files --error-unmatch prove_liberties.cpp >/dev/null 2>&1 && \
+	        git rev-parse HEAD 2>/dev/null) || parent=unknown; \
+	    printf 'extern char const current_revision[] = "%s";\nextern char const parent_revision[] = "%s";\n' \
+	        "$$revision" "$$parent" > $@.new && mv $@.new $@; \
+	fi
+
+FORCE:
 
 test_small_boards: test_small_boards.cpp prove_liberties.cpp lowest_waste.hpp \
 	lowest_waste_multiples_of_3.hpp $(HEADERS)
@@ -57,6 +77,6 @@ test: prove_liberties test_small_boards test_group_search check_proofs check_sin
 
 clean:
 	rm -f prove_liberties test_small_boards test_group_search check_lowest_change check_lowest_waste \
-	check_lowest_waste_multiples_of_3 check_proof_small_boards
+	check_lowest_waste_multiples_of_3 check_proof_small_boards prove_liberties.o revision.o revision.cpp
 
-.PHONY: all check_proofs check_single_proof test clean
+.PHONY: FORCE all check_proofs check_single_proof test clean

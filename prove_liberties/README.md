@@ -115,6 +115,7 @@ The actions `look`, `show` and `count` use one search, for heights from 1 to 24.
 With `--cover` the actions `count` and `show` only use groups that *cover* the board: every empty point is a liberty.
 
     $ ./prove_liberties count 7
+    git revision b99a8de27029335ec1f9d68b86e25c7fdde49afd, parent b6e8da6085dad61553110518fb4a9ed1de54fca6
     Height =  7, 7x7 will be in [29, 33], 4 threads
      width  1:   2,                   15 groups (   0.0 s,        45 columns,     4396 KiB)
      width  2:   7,                   18 groups (   0.0 s,        21 columns,     4396 KiB)
@@ -127,7 +128,7 @@ With `--cover` the actions `count` and `show` only use groups that *cover* the b
      width  9:  39,                   18 groups (   0.0 s,        92 columns,     4396 KiB)
       General rule for width >= 4: 16 [+4 +6 +3] (4 * 0.0s user, 0.0s real)
 
-The lines have the same meaning as [those of `count_liberties`](../README.md#output). The general rule is about the number of liberties. There is no such simple rule for the number of groups.
+The lines have the same meaning as [those of `count_liberties`](../README.md#output), but the *revision* is only a hash of the sources of this program. The general rule is about the number of liberties. There is no such simple rule for the number of groups.
 
 These are the numbers for square boards:
 
