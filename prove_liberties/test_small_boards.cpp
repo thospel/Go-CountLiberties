@@ -2,6 +2,7 @@
 // follow lemma 2 of README.md. See "Testing" there.
 
 #define NO_MAIN
+#include "lowest_waste.hpp"
 #include "prove_liberties.cpp"
 
 #include <set>
@@ -462,6 +463,7 @@ struct RelativeProverTest {
     // belong to the search
     static void run(int height, Tested::Search const& search, int first_width, int last_width, bool uses_less_memory,
                     std::vector<Stones> const& some_groups = std::vector<Stones>()) {
+        LowestWaste const lowest_waste("lowest_waste.txt");
         Tested prover(height, search, uses_less_memory, true, "");
         prover.make_left_parts(INT_MAX, false);
         prover.make_right_parts();
@@ -512,6 +514,15 @@ struct RelativeProverTest {
                 for (int x = 1; x < width; ++x)
                     expect(!left[x].column.stones || left[x].sum() >= 1, "lemma 19");
                 for (int x = 1; x < width; ++x) {
+                    std::string front;
+                    for (int row = 0; row < height; ++row)
+                        front += left[x].column.stones >> row & 1 ? STONE_POINT :
+                            left[x].column.open >> row & 1 ? OPEN_POINT : LIBERTY_POINT;
+                    // count_part() already subtracts 1 for each board column
+                    expect(2 * left[x].column.waste + 2 * left[x].column.nr_chains >= lowest_waste.total(height, x, front),
+                           "lemma 20");
+                }
+                for (int x = 1; x < width; ++x) {
                     int const cost = waste - left[x].column.waste - right[width-x].column.waste;
                     expect(left[x].column.nr_chains + right[width-x].column.nr_chains - cost <=
                            std::min(left[x].nr_runs(), right[width-x].nr_runs()) + 1, "lemma 11");
@@ -561,7 +572,52 @@ struct RelativeProverTest {
     }
 };
 
+// Lemma 20 for every way to put stones on the board, also if they are not one group
+static void test_lowest_waste(int height, int width) {
+    LowestWaste const table("lowest_waste.txt");
+    // Index is the number of board columns modulo 3 and the stones and the open points of a front
+    std::vector<std::vector<int>> totals(3, std::vector<int>(static_cast<size_t>(1) << 2 * height));
+    for (int nr_columns = 0; nr_columns < 3; ++nr_columns)
+        for (Rows stones = 0; stones < static_cast<Rows>(1) << height; ++stones)
+            for (Rows open = 0; open < static_cast<Rows>(1) << height; ++open) {
+                if (open & (stones | stones << 1 | stones >> 1)) continue;
+                std::string front;
+                for (int row = 0; row < height; ++row)
+                    front += stones >> row & 1 ? STONE_POINT : open >> row & 1 ? OPEN_POINT : LIBERTY_POINT;
+                totals[nr_columns][stones << height | open] = table.total(height, nr_columns, front);
+            }
+    // The formula wastes this much if the width is no multiple of 3
+    int const formula_waste = height + width - (height % 3 == 1 && width % 3 == 1);
+    long nr_equal = 0, nr_formula = 0;
+    #pragma omp parallel for schedule(dynamic, 1024) reduction(+:nr_equal, nr_formula)
+    for (Board board = 1; board < static_cast<Board>(1) << height * width; ++board) {
+        Column column{0, 0, 0, false, 0};
+        for (int x = 1; x <= width; ++x) {
+            column = count_column(board, x * height, height);
+            int const rest = 2 * column.waste + 2 * column.nr_chains - 2 * x - totals[x % 3][column.stones << height | column.open];
+            if (rest < 0) {
+                #pragma omp critical (errors)
+                check(false, "lemma 20", height, width, board);
+            }
+            nr_equal += rest == 0;
+        }
+        if (width % 3 == 0 || column.nr_chains != 1) continue;
+        int const waste = column.waste + count_rows(column.stones) + 2 * count_rows(column.open);
+        if (waste < formula_waste) {
+            #pragma omp critical (errors)
+            check(false, "less waste than the formula", height, width, board);
+        }
+        nr_formula += waste == formula_waste;
+    }
+    printf("Height %d, width %d: %ld times exactly the number of lemma 20, %ld groups with the waste of the formula\n",
+           height, width, nr_equal, nr_formula);
+}
+
 int main() {
+    test_lowest_waste(4, 4);
+    test_lowest_waste(4, 5);
+    test_lowest_waste(5, 4);
+    test_lowest_waste(7, 3);
     for (int width = 2; width <= 6; ++width) GoBackTest::run(4, width);
     for (int width = 4; width <= 5; ++width) GoBackTest::run(5, width);
     for (int width = 4; width <= 5; ++width) GoBackTest::run(6, width);
