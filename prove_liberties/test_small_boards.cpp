@@ -260,7 +260,7 @@ struct GoBackTest {
             check(waste == 2 * nr_points + 2 - 3 * count_liberties(stones, height), "wrong waste", height, width, 0);
             check(waste <= prover.budget_, "too much waste", height, width, 0);
         };
-        Prover<uint64_t>::GoBack find_all(prover, prover.budget_, [&](Stones const& stones, int waste) {
+        GoBack<Prover<uint64_t>::CompleteColumns> find_all(height, prover.budget_, [&](Stones const& stones, int waste) {
             check_waste(stones, waste);
             add_with_symmetric(found, prover, stones);
             return prover.budget_;
@@ -271,7 +271,7 @@ struct GoBackTest {
 
         // Only look for something better after each group
         int best = INFINITE;
-        Prover<uint64_t>::GoBack find_best(prover, prover.budget_, [&](Stones const& stones, int waste) {
+        GoBack<Prover<uint64_t>::CompleteColumns> find_best(height, prover.budget_, [&](Stones const& stones, int waste) {
             check_waste(stones, waste);
             check(waste < best, "the next group is not better", height, width, 0);
             best = waste;
@@ -290,7 +290,7 @@ struct GoBackTest {
         Prover<uint64_t> prover(height, true, true, added_budget);
         std::set<Stones> found, found_by_cut;
         std::set<Stones>* groups = &found;
-        Prover<uint64_t>::GoBack go_back(prover, prover.budget_, [&](Stones const& stones, int waste) {
+        GoBack<Prover<uint64_t>::CompleteColumns> go_back(height, prover.budget_, [&](Stones const& stones, int waste) {
             check(find_chains(stones, height).size() == 1, "more than one group", height, width, 0);
             check(waste == 2 * height * width + 2 - 3 * count_liberties(stones, height), "wrong waste", height, width, 0);
             add_with_symmetric(*groups, prover, stones);
@@ -447,7 +447,7 @@ struct RelativeProverTest {
     // the budget for groups that beat the formula
     static void check_right_edge(int height) {
         for (bool finds_equal: { false, true }) {
-            Tested prover(height, finds_equal, false, true, "");
+            Tested prover(height, Tested::all_widths(height, finds_equal), false, true, "");
             prover.right_parts_.push_back(prover.empty_list());
             for (int width = height; width < height + 3; ++width) {
                 std::vector<Column> const right_parts = unpack(prover, prover.gather_right_parts({{ 0, prover.budget(width) }}));
@@ -458,19 +458,21 @@ struct RelativeProverTest {
         }
     }
 
-    // Without some_groups it finds all groups
-    static void run(int height, int first_width, int last_width, bool uses_less_memory,
+    // Without some_groups it finds all groups. Of the widths only those are used that
+    // belong to the search
+    static void run(int height, Tested::Search const& search, int first_width, int last_width, bool uses_less_memory,
                     std::vector<Stones> const& some_groups = std::vector<Stones>()) {
-        Tested prover(height, true, uses_less_memory, true, "");
-        prover.make_left_parts();
+        Tested prover(height, search, uses_less_memory, true, "");
+        prover.make_left_parts(INT_MAX, false);
         prover.make_right_parts();
         std::vector<std::vector<Column>> left_lists, right_lists;
         for (auto const& list: prover.left_parts_)  left_lists.push_back(unpack(prover, list.read_all()));
         for (auto const& list: prover.right_parts_) right_lists.push_back(unpack(prover, list.read_all()));
         // With fewer board columns nothing is joined
-        int const first_joined = (height + 1) / 2;
+        int const first_joined = (search.first_width + 1) / 2;
         long nr_groups = 0, nr_with_right_part = 0;
         for (int width = first_width; width <= last_width; ++width) {
+            if (search.only_multiples_of_3 && width % 3) continue;
             // The result of joining for each number of board columns at the left
             std::vector<std::vector<Column>> joined(width + 1);
             for (int left_width = first_joined; left_width <= width; ++left_width) {
@@ -543,15 +545,17 @@ struct RelativeProverTest {
                 right_width = width - left_width;
                 nr_with_right_part += right_width > 0;
                 for (int x = 1; x <= left_width - Tested::NR_AHEAD; ++x)
-                    if (!left_lists[prover.left_index(x)].empty())
+                    // Lists that aren't needed for joining are emptied
+                    if (x >= first_joined - Tested::NR_AHEAD || !left_lists[prover.left_index(x)].empty())
                         expect(has_good(left_lists[prover.left_index(x)], left[x], height), "no good left part");
                 if (right_width > 0)
                     expect(has_good(right_lists[prover.right_index(right_width)], right[right_width], height), "no good right part");
                 expect(has_good(joined[left_width], left[left_width], height), "no good column after joining");
             }
         }
-        printf("Height %d, widths %d to %d: %ld groups for the lemmas of other heights, %ld with a right part\n",
-               height, first_width, last_width, nr_groups, nr_with_right_part);
+        printf("Height %d, widths %d to %d%s: %ld groups for the lemmas of other heights, %ld with a right part\n",
+               height, first_width, last_width, search.only_multiples_of_3 ? ", only multiples of 3" : "",
+               nr_groups, nr_with_right_part);
     }
 };
 
@@ -570,14 +574,19 @@ int main() {
     test_board_size(4, 6);
     test_board_size(6, 4);
     for (int height: { 6, 9, 12, 15, 18, 21 }) HalfBoardTest::run(height);
+    auto const all_widths = RelativeProverTest::Tested::all_widths;
     for (int height: { 7, 8, 10, 11, 22, 23, 25 }) RelativeProverTest::check_right_edge(height);
-    RelativeProverTest::run(5, 3, 10, false);
-    RelativeProverTest::run(7, 3, 6, false);
-    RelativeProverTest::run(8, 3, 5, false);
+    RelativeProverTest::run(5, all_widths(5, true), 3, 10, false);
+    RelativeProverTest::run(7, all_widths(7, true), 3, 6, false);
+    RelativeProverTest::run(8, all_widths(8, true), 3, 5, false);
+    auto const multiples_of_3 = RelativeProverTest::Tested::multiples_of_3;
+    RelativeProverTest::run(4, multiples_of_3(4, true), 6, 12, false);
+    RelativeProverTest::run(5, multiples_of_3(5, true), 6, 12, false);
+    RelativeProverTest::run(7, multiples_of_3(7, true), 6, 6, false);
     // Groups on the board of height 7 and width 8 with 33 liberties, as many as the
     // formula. Lemma 12 is not true for these if the limit is 1 lower
     for (bool uses_less_memory: { false, true })
-        RelativeProverTest::run(7, 8, 8, uses_less_memory, {
+        RelativeProverTest::run(7, all_widths(7, true), 8, 8, uses_less_memory, {
             // ........
             // OOOOOOOO
             // ......O.
@@ -589,11 +598,11 @@ int main() {
             // The same with the stone in the last column 4 rows lower, or in both rows
             { 0x02, 0x3a, 0x2a, 0x22, 0x22, 0x2a, 0x3e, 0x20 },
             { 0x02, 0x3a, 0x2a, 0x22, 0x22, 0x2a, 0x3e, 0x22 }});
-    RelativeProverTest::run(5, 3, 9, true);
-    RelativeProverTest::run(8, 3, 4, true);
+    RelativeProverTest::run(5, all_widths(5, true), 3, 9, true);
+    RelativeProverTest::run(8, all_widths(8, true), 3, 4, true);
     // Normally only used for higher boards
     check(Prover<unsigned __int128>(18, false, true).run(), "not proven with 128 bits", 18, 0, 0);
-    check(RelativeProver<unsigned __int128>(14, false, false, true, "").run(), "not proven with 128 bits", 14, 0, 0);
+    check(RelativeProver<unsigned __int128>(14, RelativeProver<unsigned __int128>::all_widths(14, false), false, true, "").run(), "not proven with 128 bits", 14, 0, 0);
     printf(nr_errors ? "%ld ERRORS\n" : "No errors\n", nr_errors);
     return nr_errors != 0;
 }

@@ -11,7 +11,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -28,66 +27,9 @@
 #include <unistd.h>
 
 #include "board_rules.hpp"
+#include "go_back.hpp"
 #include "look_ahead.hpp"
 #include "relative_prover.hpp"
-
-/* ========================================================================= */
-
-// The stones of a number of adjacent board columns, from left to right
-typedef std::vector<Rows> Stones;
-
-static bool is_stone(Stones const& stones, int board_column, int row) {
-    return stones[board_column] >> row & 1;
-}
-
-// The connected stones in some board columns. Each chain has the rows of its
-// stones for every board column
-static std::vector<Stones> find_chains(Stones const& stones, int height) {
-    int const width = stones.size();
-    std::vector<Stones> chains;
-    Stones to_do = stones;
-    for (int x = 0; x < width; ++x)
-        while (to_do[x]) {
-            chains.emplace_back(width, 0);
-            Stones& chain = chains.back();
-            std::vector<std::pair<int, int>> next(1, { x, __builtin_ctzll(to_do[x]) });
-            while (!next.empty()) {
-                int const board_column = next.back().first, row = next.back().second;
-                next.pop_back();
-                if (board_column < 0 || board_column >= width || row < 0 || row >= height ||
-                    !is_stone(to_do, board_column, row)) continue;
-                to_do[board_column] &= ~(static_cast<Rows>(1) << row);
-                chain[board_column] |= static_cast<Rows>(1) << row;
-                next.insert(next.end(), {
-                    { board_column - 1, row }, { board_column + 1, row },
-                    { board_column, row - 1 }, { board_column, row + 1 } });
-            }
-        }
-    return chains;
-}
-
-static int count_liberties(Stones const& stones, int height) {
-    int const width = stones.size();
-    int nr_liberties = 0;
-    for (int x = 0; x < width; ++x) {
-        Rows touched = stones[x] << 1 | stones[x] >> 1;
-        if (x) touched |= stones[x-1];
-        if (x + 1 < width) touched |= stones[x+1];
-        nr_liberties += count_rows(touched & ~stones[x] & ((static_cast<Rows>(1) << height) - 1));
-    }
-    return nr_liberties;
-}
-
-static void print_board(Stones const& stones, int height) {
-    std::string const edge(stones.size() + 2, '*');
-    printf("%s\n", edge.c_str());
-    for (int row = 0; row < height; ++row) {
-        std::string line = "*";
-        for (int x = 0; x < static_cast<int>(stones.size()); ++x) line += is_stone(stones, x, row) ? 'O' : '.';
-        printf("%s*\n", line.c_str());
-    }
-    printf("%s\n", edge.c_str());
-}
 
 /* ========================================================================= */
 
@@ -135,55 +77,23 @@ class Prover {
     friend struct GoBackTest;
     typedef std::vector<Packed> PackedColumns;
     // The columns after 1, 2, ... board columns
-    typedef std::vector<PackedColumns const*> ColumnsByWidth;
-    // Finds real groups by going back through these columns. See "Going back" in
-    // README.md
-    class GoBack {
+    class CompleteColumns {
       public:
-        // Gets the stones and waste of a group. Returns the highest waste that is
-        // still interesting, less than 0 to stop
-        typedef std::function<int(Stones const&, int)> Found;
-
-        GoBack(Prover const& prover, int most_waste, Found const& found) :
-            prover_{prover}, most_waste_{most_waste}, found_{found} {}
-        // Finds all groups of which the start is in left, and the start after
-        // turning by 180 degrees is in turned_right. Except that of a group and
-        // its upside down version it may find only one. Without turned_right the
-        // columns in left go up to the right edge. False if it was stopped
-        bool search(ColumnsByWidth const& left, ColumnsByWidth const& turned_right);
+        CompleteColumns(Prover const& prover, PackedColumns const& columns) : prover_{&prover}, columns_{&columns} {}
+        PackedColumns const& columns() const { return *columns_; }
+        size_t nr_parts() const { return (columns_->size() + COLUMNS_PER_PART - 1) / COLUMNS_PER_PART; }
+        template <class Function>
+        void read_part(size_t part, Function const& f) const {
+            size_t const end = std::min(columns_->size(), (part + 1) * COLUMNS_PER_PART);
+            for (size_t i = part * COLUMNS_PER_PART; i < end; ++i) f(prover_->unpack((*columns_)[i]));
+        }
 
       private:
-        // The part of the board of which the stones are known, together with
-        // what is at the right of it: the edge of the board or a turned column
-        struct KnownPart {
-            // In the leftmost known board column
-            Rows stones, open;
-            // To be added to the waste of a column at the left
-            int waste;
-            // A lower limit
-            int nr_chains;
-            // Some chain can't be connected to the rest anymore
-            bool is_impossible;
-        };
-        KnownPart known_part(Stones const& known, Column const* turned_right) const;
-        // The waste of the complete group with this column at the left
-        int total_waste(Column const& left, KnownPart const& right) const;
-        // Two known parts with the same key can be completed in the same ways
-        std::vector<Rows> key(Stones const& known, Column const* turned_right, KnownPart const& part) const;
-        // The possible stones in the board column at the left, best first
-        std::vector<Rows> next_stones(PackedColumns const& columns, KnownPart const& right) const;
-        // nr_left board columns at the left of the known ones are not known.
-        // False if it was stopped
-        bool go_left(Stones const& known, int nr_left, Column const* turned_right);
-
-        Prover const& prover_;
-        ColumnsByWidth left_, turned_right_;
-        int most_waste_;
-        Found found_;
-        size_t nr_found_ = 0;
-        // The lowest waste of known parts that can't be completed
-        std::map<std::vector<Rows>, int> failed_;
+        static size_t const COLUMNS_PER_PART = 4096;
+        Prover const* prover_;
+        PackedColumns const* columns_;
     };
+    typedef std::vector<CompleteColumns> ColumnsByWidth;
     // Hash set that only keeps the lowest waste of equal fronts. A free place is
     // 0. That is never a real column: without stones and open points all points
     // are liberties of a finished group, which has a chain
@@ -292,9 +202,7 @@ class Prover {
     void add_board_column_between(PackedColumns const& left_columns,
                                   std::vector<PackedColumns> const& right_parts);
     // Go back from everything that run() combines for this width
-    void go_back_from_all(GoBack& go_back, int width);
-    // Check the group without using columns, and show it
-    void show(Stones const& stones, int waste) const;
+    void go_back_from_all(GoBack<CompleteColumns>& go_back, int width);
     // The same for boards made of a left part, one more board column, and a right
     // part. Gives one answer for each of the right parts
     std::vector<bool> has_wide_right_sides(PackedColumns const& left_columns,
@@ -615,7 +523,7 @@ template <class Packed>
 auto Prover<Packed>::columns_until(int width) const -> ColumnsByWidth {
     ColumnsByWidth columns;
     for (int i = 1; i <= width; ++i)
-        columns.push_back(i < half_width_ ? &before_half_[i-1] : &half_boards_[half_board_index(i)]);
+        columns.emplace_back(*this, i < half_width_ ? before_half_[i-1] : half_boards_[half_board_index(i)]);
     return columns;
 }
 
@@ -725,192 +633,7 @@ bool Prover<Packed>::run() {
 /* ========================================================================= */
 
 template <class Packed>
-auto Prover<Packed>::GoBack::known_part(Stones const& known, Column const* turned_right) const -> KnownPart {
-    Rows const all_rows = prover_.all_rows_;
-    Rows const right_stones = turned_right ? upside_down_rows(turned_right->stones, prover_.height_) : 0;
-    Rows const right_open   = turned_right ? upside_down_rows(turned_right->open,   prover_.height_) : 0;
-    // 2 for each loop if everything becomes one group: connections - stones + 1.
-    // A chain at the right counts as one stone
-    int nr_loops = 1 - (turned_right ? turned_right->nr_chains : 0);
-    int waste = turned_right ? turned_right->waste : 0;
-    if (known.empty())
-        return KnownPart{right_stones, right_open, waste + 2 * nr_loops,
-                         turned_right ? turned_right->nr_chains : 0, false};
-
-    int const width = known.size();
-    KnownPart part{known[0], 0, 0, 0, false};
-    for (int x = 0; x < width; ++x) {
-        bool const is_last = x == width - 1;
-        Rows const here = known[x], right = is_last ? right_stones : known[x+1], left = x ? known[x-1] : 0;
-        nr_loops += count_rows(here & here >> 1) + count_rows(here & right) - count_rows(here);
-        waste += (here & 1) + (here >> (prover_.height_ - 1) & 1);
-        if (is_last && !turned_right) waste += count_rows(here);
-        // Every stone after the first one that touches an empty point
-        Rows const above = here << 1, below = here >> 1, empty = all_rows & ~here;
-        Rows const touched = (above | below | left | right) & empty;
-        waste += count_rows(above & empty) + count_rows(below & empty) + count_rows(left & empty) +
-            count_rows(right & empty) - count_rows(touched);
-        if (x) waste += 2 * count_rows(empty & ~touched);
-        else   part.open = empty & ~touched;
-    }
-    if (turned_right) {
-        // Points at the right that already had a stone, or never get one
-        waste += count_rows(known.back() & ~right_stones & ~right_open) + 2 * count_rows(right_open & ~known.back());
-    }
-    part.waste = waste + 2 * nr_loops;
-
-    // All chains at the right may be connected to each other
-    bool right_reaches_front = false, touches_right = false;
-    int nr_without_front = 0;
-    std::vector<Stones> const chains = find_chains(known, prover_.height_);
-    for (Stones const& chain: chains) {
-        bool const has_front = chain.front() != 0;
-        if (chain.back() & right_stones) {
-            touches_right = true;
-            right_reaches_front |= has_front;
-        } else {
-            ++part.nr_chains;
-            nr_without_front += !has_front;
-        }
-    }
-    if (turned_right) {
-        ++part.nr_chains;
-        nr_without_front += !(touches_right && right_reaches_front);
-        // Contacts with the right that are directly below each other join at most
-        // 2 chains
-        part.nr_chains = std::max<int>(part.nr_chains, chains.size() + turned_right->nr_chains -
-                                       count_runs(known.back() & right_stones));
-    }
-    part.is_impossible = nr_without_front > 0 && part.nr_chains > 1;
-    return part;
-}
-
-template <class Packed>
-inline int Prover<Packed>::GoBack::total_waste(Column const& left, KnownPart const& right) const {
-    Rows const contacts = left.stones & right.stones;
-    // Contacts directly below each other are between the same 2 chains
-    if (count_runs(contacts) < left.nr_chains + right.nr_chains - 1) return INFINITE;
-    return left.waste + right.waste + 2 * (count_rows(contacts) - left.nr_chains) +
-        count_rows(left.stones  & ~right.stones & ~right.open) +
-        count_rows(right.stones & ~left.stones  & ~left.open) +
-        2 * count_rows(left.open  & ~right.stones) +
-        2 * count_rows(right.open & ~left.stones);
-}
-
-template <class Packed>
-std::vector<Rows> Prover<Packed>::GoBack::key(Stones const& known, Column const* turned_right,
-                                              KnownPart const& part) const {
-    std::vector<Rows> result{part.stones, part.open};
-    if (turned_right) {
-        // The known part is later completed at the right too
-        Rows const last = known.back();
-        Rows const touched = last << 1 | last >> 1 | (known.size() > 1 ? known[known.size()-2] : 0);
-        result.insert(result.end(), {
-            turned_right->stones, turned_right->open, static_cast<Rows>(turned_right->nr_chains),
-            static_cast<Rows>(turned_right->waste), last, touched & ~last & prover_.all_rows_ });
-    }
-    for (Stones const& chain: find_chains(known, prover_.height_)) {
-        result.push_back(chain.front());
-        if (turned_right) result.push_back(chain.back());
-    }
-    return result;
-}
-
-template <class Packed>
-std::vector<Rows> Prover<Packed>::GoBack::next_stones(PackedColumns const& columns, KnownPart const& right) const {
-    typedef std::pair<Rows, int> StonesAndWaste;
-    std::vector<StonesAndWaste> possible;
-    #pragma omp parallel
-    {
-        std::vector<StonesAndWaste> found;
-        #pragma omp for schedule(static)
-        for (size_t i = 0; i < columns.size(); ++i) {
-            // Only one of a column and its upside down version is stored
-            for (Packed packed: { columns[i], prover_.upside_down(columns[i]) }) {
-                Column const column = prover_.unpack(packed);
-                int const waste = total_waste(column, right);
-                if (waste <= most_waste_) found.emplace_back(column.stones, waste);
-            }
-        }
-        #pragma omp critical
-        possible.insert(possible.end(), found.begin(), found.end());
-    }
-    // Keep the lowest waste for each set of stones
-    std::sort(possible.begin(), possible.end());
-    possible.erase(std::unique(possible.begin(), possible.end(), [](StonesAndWaste const& a, StonesAndWaste const& b) {
-        return a.first == b.first;
-    }), possible.end());
-    std::stable_sort(possible.begin(), possible.end(), [](StonesAndWaste const& a, StonesAndWaste const& b) {
-        return a.second < b.second;
-    });
-    std::vector<Rows> stones;
-    for (auto const& stones_and_waste: possible) stones.push_back(stones_and_waste.first);
-    return stones;
-}
-
-template <class Packed>
-bool Prover<Packed>::GoBack::go_left(Stones const& known, int nr_left, Column const* turned_right) {
-    KnownPart const part = known_part(known, turned_right);
-    if (part.is_impossible) return true;
-    if (nr_left == 0) {
-        int const waste = part.waste + count_rows(part.stones) + 2 * count_rows(part.open);
-        if (waste > most_waste_ || part.nr_chains != 1) return true;
-        if (turned_right) {
-            // Turn the board. Then the other side can be completed in the same way
-            Stones turned(known.rbegin(), known.rend());
-            for (Rows& stones: turned) stones = upside_down_rows(stones, prover_.height_);
-            left_.swap(turned_right_);
-            bool const is_continued = go_left(turned, left_.size(), nullptr);
-            left_.swap(turned_right_);
-            return is_continued;
-        }
-        ++nr_found_;
-        most_waste_ = std::min(most_waste_, found_(known, waste));
-        return most_waste_ >= 0;
-    }
-
-    std::vector<Rows> part_key;
-    if (!known.empty()) {
-        part_key = key(known, turned_right, part);
-        // Different numbers of board columns have different columns at the left
-        part_key.push_back(nr_left);
-        part_key.push_back(turned_right != nullptr);
-        auto const failed = failed_.find(part_key);
-        if (failed != failed_.end() && failed->second <= part.waste) return true;
-    }
-    size_t const nr_found_before = nr_found_;
-    for (Rows stones: next_stones(*left_[nr_left-1], part)) {
-        Stones longer(1, stones);
-        longer.insert(longer.end(), known.begin(), known.end());
-        if (!go_left(longer, nr_left - 1, turned_right)) return false;
-    }
-    if (nr_found_ == nr_found_before && !known.empty()) {
-        auto const added = failed_.emplace(part_key, part.waste);
-        if (!added.second) added.first->second = std::min(added.first->second, part.waste);
-    }
-    return true;
-}
-
-template <class Packed>
-bool Prover<Packed>::GoBack::search(ColumnsByWidth const& left, ColumnsByWidth const& turned_right) {
-    left_ = left;
-    turned_right_ = turned_right;
-    // It belongs to the columns that were used before
-    failed_.clear();
-    if (turned_right.empty()) return go_left(Stones(), left.size(), nullptr);
-
-    std::vector<Column> rights;
-    for (Packed packed: *turned_right.back()) rights.push_back(prover_.unpack(packed));
-    std::stable_sort(rights.begin(), rights.end(), [](Column const& a, Column const& b) { return a.waste < b.waste; });
-    for (Column const& right: rights) {
-        if (right.waste > most_waste_) break;
-        if (!go_left(Stones(), left.size(), &right)) return false;
-    }
-    return true;
-}
-
-template <class Packed>
-void Prover<Packed>::go_back_from_all(GoBack& go_back, int width) {
+void Prover<Packed>::go_back_from_all(GoBack<CompleteColumns>& go_back, int width) {
     make_half_boards(true);
     {
         // The narrow right side
@@ -918,7 +641,7 @@ void Prover<Packed>::go_back_from_all(GoBack& go_back, int width) {
         LookAhead look_ahead(height_, half_width_, false, LookAhead::RIGHT_EDGE, budget_);
         std::vector<PackedColumns> after_left(half_width_);
         ColumnsByWidth left = columns_until(left_width);
-        columns_ = *left.back();
+        columns_ = left.back().columns();
         for (int i = 0; i < half_width_; ++i) {
             look_ahead.go_to(i);
             add_board_column([&](Column const& column, int row) {
@@ -926,35 +649,24 @@ void Prover<Packed>::go_back_from_all(GoBack& go_back, int width) {
             });
             print_progress("right part", i + 1);
             after_left[i] = columns_;
-            left.push_back(&after_left[i]);
+            left.emplace_back(*this, after_left[i]);
         }
         if (!go_back.search(left, ColumnsByWidth())) return;
     }
     for (int left_width = half_width_; left_width + 1 + half_width_ <= width; ++left_width) {
         ColumnsByWidth left = columns_until(left_width);
-        add_board_column_between(*left.back(), half_boards_);
+        add_board_column_between(left.back().columns(), half_boards_);
         PackedColumns const between = columns_;
-        left.push_back(&between);
+        left.emplace_back(*this, between);
         if (!go_back.search(left, columns_until(width - 1 - left_width))) return;
     }
-}
-
-template <class Packed>
-void Prover<Packed>::show(Stones const& stones, int waste) const {
-    int const width = stones.size();
-    int const nr_liberties = count_liberties(stones, height_);
-    if (find_chains(stones, height_).size() != 1 || waste != 2 * height_ * width + 2 - 3 * nr_liberties)
-        throw std::logic_error("The board that was found is wrong");
-    printf("Solution %dx%d: %d liberties (%.2f s, %.0f MB)\n",
-           width, height_, nr_liberties, seconds() - start_, peak_megabytes());
-    print_board(stones, height_);
 }
 
 template <class Packed>
 bool Prover<Packed>::show_equal(int width) {
     Stones best;
     int waste = 0;
-    GoBack go_back(*this, budget_, [&](Stones const& stones, int found_waste) {
+    GoBack<CompleteColumns> go_back(height_, budget_, [&](Stones const& stones, int found_waste) {
         best = stones;
         waste = found_waste;
         return -1;
@@ -965,7 +677,7 @@ bool Prover<Packed>::show_equal(int width) {
                height_, width);
         return false;
     }
-    show(best, waste);
+    show(best, height_, waste, start_);
     return true;
 }
 
@@ -975,7 +687,7 @@ void Prover<Packed>::show_better(int width) {
     for (int better_width: better_widths_) {
         Stones best;
         int waste = 0;
-        GoBack go_back(*this, budget_, [&](Stones const& stones, int found_waste) {
+        GoBack<CompleteColumns> go_back(height_, budget_, [&](Stones const& stones, int found_waste) {
             best = stones;
             waste = found_waste;
             // The next possible waste is 1 liberty less
@@ -984,7 +696,7 @@ void Prover<Packed>::show_better(int width) {
         go_back_from_all(go_back, better_width);
         if (!best.empty()) {
             printf("The formula is WRONG for %dx%d. This group has more liberties:\n", better_width, height_);
-            show(best, waste);
+            show(best, height_, waste, start_);
             return;
         }
         printf("No group beats the formula on %dx%d. All combinations were several groups that are counted as one\n",
@@ -1017,20 +729,25 @@ static void stop_out_of_memory() {
 static void usage(FILE* file) {
     fprintf(file,
             "Usage: prove_liberties [--threads <threads>] [--solution [--width <width>]] [--equal]\n"
-            "                       [--less_memory] [--list_directory <directory>] [--quiet]\n"
-            "                       <height> ...\n"
+            "                       [--only_multiples_of_3] [--less_memory]\n"
+            "                       [--list_directory <directory>] [--quiet] <height> ...\n"
             "Proves for each height that no group has more liberties than the formula in the\n"
             "README, on any board that is at least as wide as it is high. If the height is a\n"
             "multiple of 3 widths that are 1 (for an even height 1 or 2) less than the height\n"
             "are also included, and it needs much less time and memory than for other heights.\n"
+            "For other heights it also proves this for each smaller width that is a multiple of\n"
+            "3, from 6 up. It starts with all widths that are a multiple of 3, which is fast.\n"
             "The height must be at least 6.\n"
             "\n"
             "  --solution     Also show a group with as many liberties as the formula, on a board\n"
             "                 that is as wide as it is high. If something seems to beat the\n"
             "                 formula: check if it really is one group, and show that instead.\n"
-            "                 Needs more time and memory. Only for multiples of 3\n"
+            "                 Needs more time and memory\n"
             "  --width <width>\n"
             "                 Show the group of --solution on a board of this width\n"
+            "  --only_multiples_of_3\n"
+            "                 For heights that are not a multiple of 3: only do widths that are a\n"
+            "                 multiple of 3\n"
             "  --less_memory  For heights that are not a multiple of 3: use less memory, but\n"
             "                 take up to twice as long\n"
             "  --list_directory <directory>\n"
@@ -1066,6 +783,55 @@ static bool prove(int height, bool finds_equal, bool is_quiet, int solution_widt
     return Prover<Packed>(height, true, is_quiet).show_equal(solution_width);
 }
 
+// For heights that are not a multiple of 3
+struct OtherHeightsOptions {
+    bool finds_equal, uses_less_memory, only_multiples_of_3, is_quiet;
+    // 0: don't show a group
+    int solution_width;
+    std::string list_directory;
+};
+
+// Looks for a real group on this board, first with a low limit since that is fast.
+// The last one is the limit of the proof
+template <class Packed>
+static bool show_group(int height, bool finds_equal, OtherHeightsOptions const& options) {
+    typedef RelativeProver<Packed> Used;
+    int const width = options.solution_width, budget = Used::budget(height, width, finds_equal);
+    for (int limit = budget - 3; limit <= budget + 2; ++limit)
+        // It can stop after a portion of the right parts, so less memory is also faster
+        if (Used(height, Used::cut_in_middle(width, finds_equal, limit),
+                 true, options.is_quiet, options.list_directory).show_group()) return true;
+    return false;
+}
+
+// False if something is not as expected
+template <class Packed>
+static bool prove_other_height(int height, OtherHeightsOptions const& options) {
+    typedef RelativeProver<Packed> Used;
+    std::vector<typename Used::Search> searches(1, Used::multiples_of_3(height, options.finds_equal));
+    if (!options.only_multiples_of_3) searches.push_back(Used::all_widths(height, options.finds_equal));
+    bool is_expected = true;
+    for (auto const& search: searches) {
+        is_expected &= Used(height, search, options.uses_less_memory, options.is_quiet, options.list_directory).run();
+        fflush(stdout);
+    }
+    if (!options.solution_width) {
+        if (!is_expected && !options.finds_equal)
+            printf("To look for a real group on a board use: prove_liberties --solution --width <width> %d\n", height);
+        return is_expected;
+    }
+    if (is_expected) {
+        if (show_group<Packed>(height, true, options)) return true;
+        printf("Height %d: PROGRAM ERROR, does not find a group with as many liberties as the formula for width %d\n",
+               height, options.solution_width);
+    } else if (show_group<Packed>(height, false, options))
+        printf("The formula is WRONG for %dx%d. The group above has more liberties\n", options.solution_width, height);
+    else
+        printf("Did not find a real group that beats the formula on %dx%d. That does not prove that there is none\n",
+               options.solution_width, height);
+    return false;
+}
+
 // Threads that wait for others normally keep a processor busy. If another program
 // needs a processor too, that makes everything more than 10 times slower. OpenMP only
 // looks at this variable when the program starts, so start again
@@ -1078,7 +844,7 @@ static void let_waiting_threads_sleep(char** argv) {
 
 int main(int argc, char** argv) {
     let_waiting_threads_sleep(argv);
-    int finds_equal = 0, is_quiet = 0, shows_solution = 0, uses_less_memory = 0;
+    int finds_equal = 0, is_quiet = 0, shows_solution = 0, uses_less_memory = 0, only_multiples_of_3 = 0;
     // 0 is the same as the height
     long solution_width = 0;
     std::string list_directory = ".";
@@ -1086,6 +852,7 @@ int main(int argc, char** argv) {
         { "threads",  required_argument, nullptr, 't' },
         { "solution", no_argument, &shows_solution, 1 },
         { "width",    required_argument, nullptr, 'w' },
+        { "only_multiples_of_3", no_argument, &only_multiples_of_3, 1 },
         { "less_memory", no_argument, &uses_less_memory, 1 },
         { "list_directory", required_argument, nullptr, 'd' },
         { "equal",    no_argument, &finds_equal, 1 },
@@ -1146,11 +913,6 @@ int main(int argc, char** argv) {
             return 2;
         }
         if (height % 3) {
-            if (shows_solution) {
-                fprintf(stderr, "--solution only works for heights that are a multiple of 3. "
-                        "For height %ld use: count_liberties --count_chains --solution %ld\n", height, height);
-                return 2;
-            }
             if (height < RelativeProver<uint64_t>::first_height()) {
                 fprintf(stderr, "Heights that are not a multiple of 3 must be at least %d\n",
                         RelativeProver<uint64_t>::first_height());
@@ -1161,9 +923,21 @@ int main(int argc, char** argv) {
                 fprintf(stderr, "Height %ld is too high\n", height);
                 return 2;
             }
+            int width = 0;
+            if (shows_solution) {
+                width = solution_width ? solution_width : only_multiples_of_3 ? height + 3 - height % 3 : height;
+                if (width % 3 ? width < height || only_multiples_of_3 : width < 6) {
+                    fprintf(stderr, "Width %d is not included for height %ld", width, height);
+                    if (width >= 6 && width < height) fprintf(stderr, ". Turn the board: use --width %ld %d", height, width);
+                    fprintf(stderr, "\n");
+                    return 2;
+                }
+            }
+            OtherHeightsOptions const other_options{
+                finds_equal != 0, uses_less_memory != 0, only_multiples_of_3 != 0, is_quiet != 0, width, list_directory};
             is_proven &= ColumnFormat<uint64_t>::nr_bits_needed(height) <= 64 ?
-                RelativeProver<uint64_t>(height, finds_equal, uses_less_memory, is_quiet, list_directory).run() :
-                RelativeProver<unsigned __int128>(height, finds_equal, uses_less_memory, is_quiet, list_directory).run();
+                prove_other_height<uint64_t>(height, other_options) :
+                prove_other_height<unsigned __int128>(height, other_options);
             fflush(stdout);
             continue;
         }
