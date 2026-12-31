@@ -412,6 +412,8 @@ void RelativeProver<Packed>::add_board_column(List const& list, bool is_first_bo
             #pragma omp parallel
             {
                 PackedColumns by_thread;
+                // An empty point and a stone
+                reserve_most(by_thread, 2 * columns.size());
                 #pragma omp for schedule(dynamic, 512) nowait
                 for (size_t i = 0; i < columns.size(); ++i)
                     add_point(height_, format_.unpack(columns[i]), row, is_first_board_column, [&](Column const& column) {
