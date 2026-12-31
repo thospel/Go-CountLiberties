@@ -6,7 +6,7 @@ This program proves, for one board height, that no group on any board of that he
     ./prove_liberties 18
     make test
 
-**[PROOF.md](PROOF.md) is a single proof of the formula for every board with both sides at least 4**, that can be read on its own. It also shows that the formula is reached. `make check_single_proof` checks it. It has been checked independently and no mistakes were found, but the present form of lemma 4 and part 5 still has to be checked, and no other person has reviewed it yet.
+**[PROOF.md](PROOF.md) is a single proof of the formula for every board**, that can be read on its own. It also shows that the formula is reached. It needs no tables and no program. `make check_single_proof` looks for mistakes in it on small boards and on random groups. The proof has been checked independently and no mistakes were found.
 
 This file also has 3 proofs for all sizes at once. Together they cover every board with both sides at least 4. They need no search, only 3 small tables that are checked in less than a second:
 
@@ -20,7 +20,7 @@ This file also has 3 proofs for all sizes at once. Together they cover every boa
 
 So if the proof for 1 side is wrong, the one for 2 sides is not a proof either. The one for no side does not depend on the others.
 
-Boards with a side of 1, 2 or 3 have [their own formulas](../README.md). These are proven by running `count_liberties` for the heights 1, 2 and 3, since that proves its result for every width. The proofs here do not cover them.
+Boards with a side of 1, 2 or 3 have [their own formulas](../README.md). These are proven in [part 7 of PROOF.md](PROOF.md#7-boards-with-a-side-of-1-2-or-3), and also by running `count_liberties` for the heights 1, 2 and 3, since that proves its result for every width. The 3 proofs here do not cover them.
 
 **These 3 proofs have been checked independently and no mistakes were found, but no other person has reviewed them yet.** For the heights where the search has been done it is an independent check of them.
 
