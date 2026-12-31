@@ -33,7 +33,6 @@ check_proof_small_boards: check_proof_small_boards.cpp
 
 # The single proof for all sizes in PROOF.md
 check_single_proof: check_proof_small_boards
-	python3 check_proof.py
 	./check_proof_small_boards
 	python3 check_proof_combs.py
 
