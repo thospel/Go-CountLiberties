@@ -1,4 +1,9 @@
 CXXFLAGS = -std=c++14 -O3 -march=native -fopenmp -Wall -Wextra
+# Empty if ccache is not installed. "make CCACHE=" compiles without ccache
+CCACHE := $(shell command -v ccache 2>/dev/null)
+
+PROGRAMS = prove_liberties test_small_boards test_group_search check_lowest_change check_lowest_waste \
+	check_lowest_waste_multiples_of_3 check_proof_small_boards
 
 all: prove_liberties
 
@@ -6,14 +11,16 @@ HEADERS = board_rules.hpp contact_look_ahead.hpp covered_columns.hpp count_group
 	group_search.hpp look_ahead.hpp lowest_sum.hpp packed_columns.hpp \
 	part_matcher.hpp relative_prover.hpp waste_limits.hpp
 
-prove_liberties: prove_liberties.o revision.o
+# ccache only caches compiling, so linking is a separate step
+$(PROGRAMS): %: %.o
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
-prove_liberties.o: prove_liberties.cpp $(HEADERS)
-	$(CXX) $(CXXFLAGS) -c -o $@ $<
+$(PROGRAMS:=.o) revision.o: %.o: %.cpp
+	$(CCACHE) $(CXX) $(CXXFLAGS) -c -o $@ $<
 
-revision.o: revision.cpp
-	$(CXX) $(CXXFLAGS) -c -o $@ $<
+prove_liberties: revision.o
+
+prove_liberties.o: $(HEADERS)
 
 # The revision is a hash of the sources of the program, the parent is the last commit.
 # This is checked on every build, but the file only changes if the hash is different.
@@ -29,31 +36,23 @@ revision.cpp: FORCE
 
 FORCE:
 
-test_small_boards: test_small_boards.cpp prove_liberties.cpp lowest_waste.hpp \
+test_small_boards.o: prove_liberties.cpp lowest_waste.hpp \
 	lowest_waste_multiples_of_3.hpp $(HEADERS)
-	$(CXX) $(CXXFLAGS) -o $@ $<
 
-test_group_search: test_group_search.cpp count_groups.hpp general_rule.hpp group_search.hpp waste_limits.hpp go_back.hpp board_rules.hpp
-	$(CXX) $(CXXFLAGS) -o $@ $<
+test_group_search.o: count_groups.hpp general_rule.hpp group_search.hpp waste_limits.hpp go_back.hpp board_rules.hpp
 
-check_lowest_change: check_lowest_change.cpp board_rules.hpp look_ahead.hpp
-	$(CXX) $(CXXFLAGS) -o $@ $<
+check_lowest_change.o: board_rules.hpp look_ahead.hpp
 
-check_lowest_waste: check_lowest_waste.cpp row_by_row.hpp lowest_waste.hpp
-	$(CXX) $(CXXFLAGS) -o $@ $<
+check_lowest_waste.o: row_by_row.hpp lowest_waste.hpp
 
-check_lowest_waste_multiples_of_3: check_lowest_waste_multiples_of_3.cpp row_by_row.hpp \
+check_lowest_waste_multiples_of_3.o: row_by_row.hpp \
 	lowest_waste_multiples_of_3.hpp lowest_waste.hpp
-	$(CXX) $(CXXFLAGS) -o $@ $<
 
 # The proofs for all heights at once
 check_proofs: check_lowest_change check_lowest_waste check_lowest_waste_multiples_of_3
 	./check_lowest_change
 	./check_lowest_waste
 	./check_lowest_waste_multiples_of_3
-
-check_proof_small_boards: check_proof_small_boards.cpp
-	$(CXX) $(CXXFLAGS) -o $@ $<
 
 # The single proof for all sizes in PROOF.md
 check_single_proof: check_proof_small_boards
@@ -76,7 +75,6 @@ test: prove_liberties test_small_boards test_group_search check_proofs check_sin
 	./prove_liberties --count --quiet --cover --solution --width 15 17
 
 clean:
-	rm -f prove_liberties test_small_boards test_group_search check_lowest_change check_lowest_waste \
-	check_lowest_waste_multiples_of_3 check_proof_small_boards prove_liberties.o revision.o revision.cpp
+	rm -f $(PROGRAMS) $(PROGRAMS:=.o) revision.o revision.cpp
 
 .PHONY: FORCE all check_proofs check_single_proof test clean
