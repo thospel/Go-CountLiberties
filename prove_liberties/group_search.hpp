@@ -125,7 +125,10 @@ class ChainColumn {
     }
 
   private:
-    // Other values are the number of a chain. 24 rows have at most 12 chains
+    // The values from 1 to 14 are chain numbers. That is enough, because a front of 24
+    // rows has at most 13 chains: 12 if it is a complete board column. Before that the
+    // newest point and the front point below it are in different board columns, so they
+    // can be stones of different chains. That makes 1 more chain possible
     static uint8_t const LIBERTY_POINT = 0, OPEN_POINT = 15;
     static int const FINISHED_SHIFT = 4 * MOST_ROWS, WASTE_SHIFT = FINISHED_SHIFT + 1;
     uint8_t unused_number(int height) const {
@@ -168,9 +171,10 @@ class GroupSearch {
     // The best groups on a board of this width. That is the number of board columns so
     // far, or with remembers_columns any lower number
     BestGroups best_groups(int width) const;
-    // The earlier width after which the columns were the same as after this one, so
-    // everything repeats from there. 0 if there is none. Only without last width
-    int same_as_width();
+    // The earlier width after which the columns were the same as after the present width,
+    // so everything repeats from there. 0 if there is none. Call this after every board
+    // column. Only for a search without last width
+    int earlier_width_with_same_columns();
     // A random one of these best groups. Each has the same chance
     template <class Random>
     Stones random_best_group(int width, Random& random) const;
@@ -296,7 +300,7 @@ inline GroupSearch::BestGroups GroupSearch::best_groups(int width) const {
     return BestGroups{liberties, count};
 }
 
-inline int GroupSearch::same_as_width() {
+inline int GroupSearch::earlier_width_with_same_columns() {
     std::vector<ChainColumn::Packed> fronts;
     for (auto const& counted: columns_)
         fronts.push_back(ChainColumn::with_added_waste(counted.column, limits_.reference_waste(3 * height_) - limits_.reference_waste(width_)));
