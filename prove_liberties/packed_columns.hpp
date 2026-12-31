@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #include "board_rules.hpp"
+#include "parallel_lists.hpp"
 
 // From high to low bits: stones, open, nr_chains, is_joined, waste. The waste can
 // be negative
@@ -79,12 +80,16 @@ class ColumnFormat {
              upside_down_rows(open, height_)) << open_shift_ |
             (packed & ((static_cast<Packed>(1) << open_shift_) - 1));
     }
-    // Keeps the lowest waste of columns that are the same for the rest
-    void sort_and_merge(std::vector<Packed>& columns) const {
-        __gnu_parallel::sort(columns.begin(), columns.end());
-        columns.erase(std::unique(columns.begin(), columns.end(), [&](Packed a, Packed b) {
-            return front(a) == front(b);
-        }), columns.end());
+    // All columns of the parts, which become empty. The result is sorted, and keeps the
+    // lowest waste of columns that are the same for the rest
+    LongList<Packed> sorted_and_merged(std::vector<LongList<Packed>>& parts) const {
+        return sorted_together(parts, [&](Packed packed) { return with_lowest_waste(packed); },
+                               [&](Packed a, Packed b) { return front(a) == front(b); });
+    }
+    void sort_and_merge(LongList<Packed>& columns) const {
+        std::vector<LongList<Packed>> parts(1);
+        parts[0].swap(columns);
+        columns = sorted_and_merged(parts);
     }
 
   private:
@@ -131,7 +136,7 @@ class ListDirectory {
 template <class Packed>
 class ColumnList {
   public:
-    typedef std::vector<Packed> PackedColumns;
+    typedef LongList<Packed> PackedColumns;
     static size_t const COLUMNS_PER_SLICE = 8192;
 
     ColumnList(ColumnFormat<Packed> const& format, ListDirectory const& directory) :

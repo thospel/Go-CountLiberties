@@ -445,7 +445,7 @@ struct RelativeProverTest {
         }
     }
 
-    static std::vector<Column> unpack(Tested const& prover, std::vector<uint64_t> const& packed_columns) {
+    static std::vector<Column> unpack(Tested const& prover, LongList<uint64_t> const& packed_columns) {
         std::vector<Column> columns;
         for (uint64_t packed: packed_columns) columns.push_back(prover.format_.unpack(packed));
         return columns;

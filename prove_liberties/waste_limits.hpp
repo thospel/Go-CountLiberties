@@ -8,11 +8,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
-#include <new>
 #include <vector>
 
 #include "board_rules.hpp"
+#include "parallel_lists.hpp"
 
 // What a point of the front can be
 enum class FrontPoint { OPEN, LIBERTY, STONE };
@@ -80,18 +79,6 @@ class PatternNumbers {
 
 /* ========================================================================= */
 
-// Lets a std::vector<T>(size) leave its numbers without a value, instead of setting
-// them to 0 with 1 thread
-template <class T>
-struct WithoutValueAllocator : std::allocator<T> {
-    template <class Other>
-    struct rebind { typedef WithoutValueAllocator<Other> other; };
-    template <class Other>
-    void construct(Other* place) { ::new(static_cast<void*>(place)) Other; }
-};
-
-/* ========================================================================= */
-
 // Limits for boards of one height and every width from first_width to last_width
 class WasteLimits {
   public:
@@ -118,7 +105,7 @@ class WasteLimits {
     int reference_waste(int width) const;
 
   private:
-    typedef std::vector<int8_t, WithoutValueAllocator<int8_t>> Limits;
+    typedef LongList<int8_t> Limits;
     // The limits after each point of one board column
     struct BoardColumn {
         // Index is the number of points that are known in the board column, for 0 the
