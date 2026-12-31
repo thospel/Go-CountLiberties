@@ -507,9 +507,9 @@ With at least `n` stones there are at most `hn - n` liberties: `n` for 2 rows an
 
 ## 8. Checks with a computer
 
-The proof does not depend on a program.
+The proof does not depend on a program. The same proof is also written in Lean 4, in [lean](../lean/README.md), where a computer checks every step of it. That includes the theorem in graph theory.
 
-`make check_single_proof` looks for mistakes by trying examples:
+`make check_single_proof` looks for mistakes in a different way, by trying examples:
 
 - `check_proof_small_boards` checks parts 1 to 5 directly from the stones: for every way to put stones on small boards, and for many random groups on larger ones.
 - For boards with a side of 1, 2 or 3 the same program checks part 7, for every way to put stones on boards of up to `1x12`, `2x8` and `3x6`.
