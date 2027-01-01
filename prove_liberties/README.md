@@ -191,13 +191,13 @@ These are the numbers for square boards:
 | 11x11 | 74 | 14,394,216 | 3,554,000 | 0.1 s | 6 MB |
 | 12x12 | 92 | 36 | 16 | 0.1 s | 7 MB |
 | 13x13 | 105 | 61,506,408 | 13,400,336 | 0.1 s | 11 MB |
-| 14x14 | 122 | 4,201,725,752 | 882,342,944 | 0.3 s | 22 MB |
-| 15x15 | 145 | 36 | 16 | 0.3 s | 49 MB |
-| 16x16 | 161 | 13,002,829,400 | 2,376,303,680 | 1.1 s | 114 MB |
-| 17x17 | 182 | 1,230,555,680,076 | 221,260,209,424 | 2.7 s | 275 MB |
-| 18x18 | 210 | 36 | 16 | 3.8 s | 733 MB |
-| 19x19 | 229 | 2,955,604,041,320 | 452,298,914,640 | 12 s | 1.7 GB |
-| 20x20 | 254 | 356,053,501,796,272 | 54,765,931,337,248 | 30 s | 4.3 GB |
+| 14x14 | 122 | 4,201,725,752 | 882,342,944 | 0.1 s | 22 MB |
+| 15x15 | 145 | 36 | 16 | 0.1 s | 49 MB |
+| 16x16 | 161 | 13,002,829,400 | 2,376,303,680 | 0.4 s | 114 MB |
+| 17x17 | 182 | 1,230,555,680,076 | 221,260,209,424 | 0.8 s | 275 MB |
+| 18x18 | 210 | 36 | 16 | 1.1 s | 733 MB |
+| 19x19 | 229 | 2,955,604,041,320 | 452,298,914,640 | 3.6 s | 1.7 GB |
+| 20x20 | 254 | 356,053,501,796,272 | 54,765,931,337,248 | 8.2 s | 4.3 GB |
 
 (4 cores of a 2.1 GHz Xeon. The time and memory are for `--count`, which also does all smaller widths and at least 1 larger one.) Almost all memory is for the [limits](#the-limits). It grows about 2.5 times for every next height.
 
@@ -212,6 +212,8 @@ The board is built point by point as in [section 3](#3-columns), and *waste* and
 - the number of ways to put stones that give this column.
 
 Equal columns are merged and their numbers are added. So columns that only differ in waste are both kept, and none is dropped because another one is better. A column that has a chain without stones in the front is dropped, unless that chain is the complete group. After a complete board column, a column and its upside down version are counted together: these can be completed in equally many ways.
+
+Adding the points of a few rows does not change the stones of the front in the other rows, nor the open points below these rows. So two columns that differ there stay different until all these points are added. The program uses this to divide the work over the threads: columns that are the same there go to the same *portion*. One thread adds the points of up to 7 rows to all columns of a portion, and merges equal ones. It does not have to wait for other threads, because these can't have equal columns. Then the columns are divided again for the next rows.
 
 At the right edge the waste is known. The groups with the lowest waste have the most liberties (lemma 1), and their number is the sum of the numbers of these columns.
 
