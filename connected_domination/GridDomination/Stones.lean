@@ -6,6 +6,9 @@ import Mathlib.Tactic.Linarith
 /-!
 # Stones on a grid, next to lines that are already filled
 
+The vertices of the grid are called points, and the vertices in the connected dominating set are called
+stones (both after the game of Go).
+
 The proof makes a smallest connected dominating set regular line by line. The lines that are already
 filled never change again. So they are not counted anymore: they are the *base*, and only the other
 stones are in the finite set `S`.
