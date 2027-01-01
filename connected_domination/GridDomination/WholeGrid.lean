@@ -128,9 +128,33 @@ theorem ConnectedCover.lower_bound {m n : ℕ} (C : ConnectedCover m n D) (hm : 
   · have := C.swap.lower_bound_of_mem hn hm (mem_swap.2 h)
     rwa [Finset.card_image_of_injective _ Prod.swap_injective, connectedDominationNumber_comm] at this
 
-/-- **The upper bound**: row 2, column 2 and a corner with as few stones as possible. -/
+/-- If a path leads from the stone `c` to every stone, then one leads from every stone to every other one:
+paths can be followed backwards. -/
+theorem connected_of_reached {c : Point} (hc : c ∈ D) (center : ∀ q ∈ D, Reached (· = c) D q) :
+    ∀ p ∈ D, ∀ q ∈ D, Reached (· = p) D q := by
+  intro p hp q hq
+  have back : ∀ r, Reached (· = c) D r → r ∈ D → Reached (· = r) D c := by
+    intro r hr
+    induction hr with
+    | base e => exact fun _ => .base e.symm
+    | @step r s hr next hs ih =>
+      intro _
+      have hrD : r ∈ D := by
+        cases hr with
+        | base e => exact e ▸ hc
+        | step _ _ h => exact h
+      refine (ih hrD).trans (fun _ h => h) ?_
+      rintro t rfl
+      exact (Reached.base (B := (· = s)) rfl).step next.symm hrD
+  refine (center q hq).trans (fun _ h => h) ?_
+  rintro t rfl
+  exact back p (center p hp) hp
+
+/-- **The upper bound**: row 2, column 2 and a corner with as few stones as possible. Row 1 is empty. -/
 theorem exists_connectedCover (hm : 4 ≤ m) (hn : 4 ≤ n) :
-    ∃ D, ConnectedCover m n D ∧ (D.card : ℤ) ≤ m + n - 2 + cornerBound (m - 2) (n - 2) := by
+    ∃ D, ConnectedCover m n D ∧ (D.card : ℤ) ≤ m + n - 2 + cornerBound (m - 2) (n - 2) ∧
+      (∀ x, 1 ≤ x → x ≤ m → ((x, 2) : Point) ∈ D) ∧ (∀ x, ((x, 1) : Point) ∉ D) ∧
+      ((2, 3) : Point) ∈ D := by
   obtain ⟨S, V, card⟩ := exists_corner (m - 2 + (n - 2)).toNat (m - 2) (n - 2) (by omega) (by omega)
     (by omega)
   let row := (Finset.Icc 1 m).image fun x => ((x, 2) : Point)
@@ -203,7 +227,8 @@ theorem exists_connectedCover (hm : 4 ≤ m) (hn : 4 ≤ n) :
     · exact row2 x h1 h2
     · exact column2 y (by omega) h2
     · simpa using inner _ (V.reached _ h) h
-  refine ⟨D, ⟨?_, ?_, ?_⟩, ?_⟩
+  refine ⟨D, ⟨?_, ?_, ?_⟩, ?_, fun x h1 h2 => (memD x 2).2 (Or.inl ⟨h1, h2, rfl⟩), ?_,
+    (memD 2 3).2 (Or.inr (Or.inl (by omega)))⟩
   · rintro ⟨x, y⟩ h
     rcases (memD x y).1 h with h | h | h
     · simp only [Rect]; omega
@@ -226,25 +251,7 @@ theorem exists_connectedCover (hm : 4 ≤ m) (hn : 4 ≤ n) :
     exact ⟨(x + 2, y + 2),
       (memD _ _).2 (Or.inr (Or.inr (by rwa [add_sub_cancel_right, add_sub_cancel_right]))),
       by simp only [NextTo, Prod.mk.injEq]; omega⟩
-  · -- paths can be followed backwards
-    intro p hp q hq
-    have back : ∀ r, Reached (· = ((2, 2) : Point)) D r → r ∈ D →
-        Reached (· = r) D (2, 2) := by
-      intro r hr
-      induction hr with
-      | base e => exact fun _ => .base e.symm
-      | @step r s hr next hs ih =>
-        intro _
-        have hrD : r ∈ D := by
-          cases hr with
-          | base e => exact e ▸ (memD 2 2).2 (Or.inl (by omega))
-          | step _ _ h => exact h
-        refine (ih hrD).trans (fun _ h => h) ?_
-        rintro t rfl
-        exact (Reached.base (B := (· = s)) rfl).step next.symm hrD
-    refine (center q hq).trans (fun _ h => h) ?_
-    rintro t rfl
-    exact back p (center p hp) hp
+  · exact connected_of_reached ((memD 2 2).2 (Or.inl (by omega))) center
   · have h1 := Finset.card_union_le row (column ∪ corner)
     have h2 := Finset.card_union_le column corner
     have h3 : row.card ≤ _ := Finset.card_image_le
@@ -253,5 +260,11 @@ theorem exists_connectedCover (hm : 4 ≤ m) (hn : 4 ≤ n) :
     rw [Int.card_Icc] at h3 h4
     change ((row ∪ (column ∪ corner)).card : ℤ) ≤ _
     omega
+  · intro x h
+    rcases (memD x 1).1 h with h | h | h
+    · omega
+    · omega
+    · have := V.inside _ h
+      simp only [Rect] at this; omega
 
 end GridDomination
