@@ -140,7 +140,7 @@ theorem connected_domination_number (m n : ℕ) (hm : 4 ≤ m) (hn : 4 ≤ n) :
     have := ((connectedCover_iff D (by omega) (by omega)).1 h).lower_bound hm hn
     rwa [Finset.card_map] at this
   constructor
-  · obtain ⟨E, C, card⟩ := exists_connectedCover (m := m) (n := n) (by omega) (by omega)
+  · obtain ⟨E, C, card, _⟩ := exists_connectedCover (m := m) (n := n) (by omega) (by omega)
     obtain ⟨D, rfl⟩ : ∃ D : Finset (Fin m × Fin n), D.map point = E := by
       refine ⟨Finset.univ.filter fun v => point v ∈ E, ?_⟩
       ext q
