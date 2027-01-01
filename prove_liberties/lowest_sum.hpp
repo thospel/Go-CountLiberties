@@ -105,11 +105,10 @@ inline LowestSum::LowestSum(int height, int nr_board_columns, int nr_strips, boo
     counts_chains_{counts_chains},
     patterns_{(height + nr_strips - 1) / nr_strips + (nr_strips > 1)}
 {
-    for (int i = 0, first_own_row = 0; i < nr_strips; ++i) {
-        int const nr_own_rows = (height - first_own_row + nr_strips - i - 1) / (nr_strips - i);
+    std::vector<int> const bounds = strip_bounds(height, nr_strips);
+    for (int i = 0; i < nr_strips; ++i) {
         bool const overlaps = i > 0;
-        Strip strip{first_own_row - overlaps, nr_own_rows + overlaps, overlaps, {}, {}, {}};
-        first_own_row += nr_own_rows;
+        Strip strip{bounds[i] - overlaps, bounds[i+1] - bounds[i] + overlaps, overlaps, {}, {}, {}};
 
         Sums at_end(patterns_.count(strip.nr_rows), 0);
         for (size_t number = 0; number < at_end.size(); ++number) {

@@ -10,7 +10,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
-#include <set>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -49,22 +48,26 @@ class ContactLookAhead {
     // Prepare for points in this board column (from 0). They must be done in order
     // but an earlier one can be done again
     void go_to(int board_column);
-    // Then for points in this row
-    void go_to_row(int row);
+    // The rows of a board column are done in blocks. Prepare for points in the rows from
+    // first_row until end_row, which is at most end_of_block(first_row)
+    void go_to_rows(int first_row, int end_row);
+    // The points in all rows before end_row are added to all columns. Frees the memory of
+    // the tables for these rows
+    void forget_rows(int end_row);
+    // The block is at most KEPT_ROWS rows, in one strip
+    int end_of_block(int first_row) const;
     // Can this column, whose newest point is in this row, be put against any right
-    // part? Not for the first board column of a board
+    // part? Not for the first board column of a board. Columns that follow each other
+    // are tested faster if they are equal outside the strip of the newest point
     bool can_finish(Column const& column, int row) const;
-    // The rows of the strip that has this one. Columns that follow each other are
-    // tested faster if they are equal in all other rows
-    Rows rows_of_strip(int row) const;
     bool has_groups() const { return nr_groups_ > 0; }
 
   private:
     // No right part can be reached. Two of these fit in 8 bits, and it is more
     // than any budget
     static int const NEVER = 100;
-    // In the middle of a board column only the tables after every third row stay in
-    // memory. The others are made again when they are needed
+    // In the middle of a board column only the tables after every third row of a strip
+    // stay in memory. The ones between these are made again for each block of rows
     static int const KEPT_ROWS = 3;
 
     // Aligned memory without initial value
@@ -121,6 +124,22 @@ class ContactLookAhead {
         int lowest_room, nr_rooms;
     };
 
+    // Calls f(number of the strip) for all strips at the same time. What f calls can
+    // divide its work into more tasks, for threads that have nothing to do
+    template <class Function>
+    void for_each_strip(Function const& f) const {
+        #pragma omp parallel
+        #pragma omp single
+        for (size_t i = 0; i < strips_.size(); ++i) {
+            #pragma omp task default(shared) firstprivate(i)
+            f(i);
+        }
+    }
+    // Into how many tasks to divide the work on a table of this size
+    static int nr_tasks(size_t nr_bytes) {
+        size_t const BYTES_PER_TASK = 32 << 10, MOST_TASKS = 32;
+        return std::min(nr_bytes / BYTES_PER_TASK + 1, MOST_TASKS);
+    }
     static int most_strip_rows(int height, int nr_strips) {
         return (height + nr_strips - 1) / nr_strips + (nr_strips > 1);
     }
@@ -158,10 +177,14 @@ class ContactLookAhead {
     Table before_row_below(Strip const& strip, Table const& table) const;
     // Before the point in this row of the strip is added
     Table before_point(Strip const& strip, Table const& after, Table const& after_if_joined, int row, bool is_joined) const;
-    // The table at the start of a board column. Stores the ones in the middle in
-    // after_rows and after_joined if keeps_rows
+    // The table at the start of a board column. Or if keeps_rows: stores the ones in the
+    // middle that are kept in after_rows and after_joined, and returns an empty table
     Table make_rows(Strip& strip, Table const& at_end, bool keeps_rows) const;
     void make_missing_rows(Strip& strip, int nr_done) const;
+    static void forget(Strip& strip, int nr_done) {
+        strip.after_rows[nr_done] = Table();
+        strip.after_joined[nr_done] = Table();
+    }
     FromTable find(Strip const& strip, Column const& column, int row) const;
     void combine(OtherStrips& others, FromTable const* tables, int nr_tables) const;
 
@@ -218,27 +241,31 @@ ContactLookAhead::ContactLookAhead(ColumnFormat<Packed> const& format, int nr_bo
     most_stored_ = most_added_ - LOWEST_WASTE;
     if (most_stored_ + height_ / 2 >= NEVER) throw std::out_of_range("The waste does not fit in 8 bits");
 
-    for (int i = 0, first_own_row = 0; i < nr_strips; ++i) {
-        int const nr_own_rows = (height_ - first_own_row + nr_strips - i - 1) / (nr_strips - i);
+    std::vector<int> const bounds = strip_bounds(height_, nr_strips);
+    for (int i = 0; i < nr_strips; ++i) {
         bool const overlaps = i > 0;
         Strip strip;
-        strip.top_row = first_own_row - overlaps;
-        strip.nr_rows = nr_own_rows + overlaps;
+        strip.top_row = bounds[i] - overlaps;
+        strip.nr_rows = bounds[i+1] - strip.top_row;
         strip.counted_rows = ((static_cast<Rows>(1) << strip.nr_rows) - 1) & ~static_cast<Rows>(overlaps);
         strip.at_start.resize(nr_board_columns + 1);
+        strip.fronts_by_group.resize(nr_groups_);
+        strip.needed_by_group.resize(nr_groups_);
         strips_.push_back(std::move(strip));
-        first_own_row += nr_own_rows;
     }
-    for (int i = nr_strips - 1; i >= 0; --i) {
-        Strip& strip = strips_[i];
-        Rows const rows = (static_cast<Rows>(1) << strip.nr_rows) - 1;
-        for (int group = 0; group < nr_groups_; ++group) {
-            std::set<std::pair<Rows, Rows>> fronts;
+    #pragma omp parallel for schedule(dynamic, 1)
+    for (int group = 0; group < nr_groups_; ++group)
+        for (int i = nr_strips - 1; i >= 0; --i) {
+            Strip& strip = strips_[i];
+            Rows const rows = (static_cast<Rows>(1) << strip.nr_rows) - 1;
+            std::vector<std::pair<Rows, Rows>> fronts;
             for (Packed packed: groups[group].columns) {
                 Column const column = format.unpack(packed);
-                fronts.emplace(upside_down_rows(column.stones, height_) >> strip.top_row & rows,
-                               upside_down_rows(column.open,   height_) >> strip.top_row & rows);
+                fronts.emplace_back(upside_down_rows(column.stones, height_) >> strip.top_row & rows,
+                                    upside_down_rows(column.open,   height_) >> strip.top_row & rows);
             }
+            std::sort(fronts.begin(), fronts.end());
+            fronts.erase(std::unique(fronts.begin(), fronts.end()), fronts.end());
             // The number of series is the most this strip can be asked for. The top
             // strip gets the rest. This only divides the numbers equally, it
             // doesn't change the sum
@@ -250,13 +277,12 @@ ContactLookAhead::ContactLookAhead(ColumnFormat<Packed> const& format, int nr_bo
             }
             if (i == 0) needed = still_needed[group];
             still_needed[group] -= needed;
-            strip.fronts_by_group.push_back(std::move(patterns));
-            strip.needed_by_group.push_back(needed);
+            strip.fronts_by_group[group] = std::move(patterns);
+            strip.needed_by_group[group] = needed;
         }
-    }
     std::vector<RightGroup<Packed>>().swap(groups);
 
-    for (size_t i = 0; i < strips_.size(); ++i) {
+    for_each_strip([&](size_t i) {
         Table table = table_at_end(i);
         for (int board_column = nr_board_columns - 1; board_column >= 0; --board_column) {
             Table earlier = make_rows(strips_[i], table, false);
@@ -265,7 +291,7 @@ ContactLookAhead::ContactLookAhead(ColumnFormat<Packed> const& format, int nr_bo
             table = std::move(earlier);
         }
         strips_[i].at_start[0] = std::move(table);
-    }
+    });
     remembered_.resize(omp_get_max_threads());
     for (auto& by_thread: remembered_) by_thread.resize(NR_REMEMBERED);
 }
@@ -280,7 +306,7 @@ inline auto ContactLookAhead::table_at_end(size_t strip_number) const -> Table {
     table.nr_rooms = strip.nr_rows - least_needed - table.lowest_room + 1;
     size_t const front_size = static_cast<size_t>(table.nr_rooms) * nr_lanes_;
     table.wastes = Wastes(nr_patterns * front_size);
-    #pragma omp parallel for schedule(dynamic, 64)
+    #pragma omp taskloop default(shared) num_tasks(nr_tasks(table.wastes.size()))
     for (size_t number = 0; number < nr_patterns; ++number) {
         uint8_t* const lowest = table.wastes.get() + number * front_size;
         memset(lowest, NEVER, front_size);
@@ -316,11 +342,11 @@ inline auto ContactLookAhead::without_unused_rooms(Table const& table, size_t nr
     // Is this room possible for any front, and does the next one cost more?
     std::vector<char> is_possible(table.nr_rooms, 0), next_differs(table.nr_rooms, 0);
     size_t const front_size = static_cast<size_t>(table.nr_rooms) * nr_lanes_;
-    #pragma omp parallel
-    {
+    size_t const nr_parts = nr_tasks(table.wastes.size());
+    #pragma omp taskloop default(shared) grainsize(1)
+    for (size_t part = 0; part < nr_parts; ++part) {
         std::vector<char> possible(table.nr_rooms, 0), differs(table.nr_rooms, 0);
-        #pragma omp for schedule(static)
-        for (size_t front = 0; front < nr_fronts; ++front)
+        for (size_t front = part * nr_fronts / nr_parts; front < (part + 1) * nr_fronts / nr_parts; ++front)
             for (int room = 0; room < table.nr_rooms; ++room) {
                 uint8_t const* const lanes = table.wastes.get() + front * front_size + room * nr_lanes_;
                 if (!possible[room]) possible[room] = lanes[0] != NEVER;
@@ -340,7 +366,7 @@ inline auto ContactLookAhead::without_unused_rooms(Table const& table, size_t nr
     result.nr_rooms = last - first + 1;
     size_t const result_size = static_cast<size_t>(result.nr_rooms) * nr_lanes_;
     result.wastes = Wastes(nr_fronts * result_size);
-    #pragma omp parallel for schedule(static)
+    #pragma omp taskloop default(shared) num_tasks(nr_tasks(result.wastes.size()))
     for (size_t front = 0; front < nr_fronts; ++front)
         memcpy(result.wastes.get() + front * result_size, table.wastes.get() + front * front_size + first * nr_lanes_, result_size);
     return result;
@@ -356,7 +382,7 @@ inline auto ContactLookAhead::before_row_below(Strip const& strip, Table const& 
     if (strip.top_row + strip.nr_rows == height_) return before;
     size_t const front_size = static_cast<size_t>(table.nr_rooms) * nr_lanes_;
     uint32_t const last_row = UINT32_C(1) << (strip.nr_rows - 1);
-    #pragma omp parallel for schedule(static)
+    #pragma omp taskloop default(shared) num_tasks(nr_tasks(before.wastes.size()))
     for (size_t number = 0; number < patterns_.count(strip.nr_rows); ++number) {
         Patterns::Pattern const pattern = patterns_[number];
         if (!(pattern.open & last_row)) continue;
@@ -397,7 +423,7 @@ inline auto ContactLookAhead::before_point(Strip const& strip, Table const& afte
     size_t const front_size = static_cast<size_t>(before.nr_rooms) * nr_lanes_;
     before.wastes = Wastes(nr_fronts * front_size);
 
-    #pragma omp parallel for schedule(static)
+    #pragma omp taskloop default(shared) num_tasks(nr_tasks(before.wastes.size()))
     for (size_t done_number = first_done; done_number < nr_done; ++done_number) {
         Patterns::Pattern const done = patterns_[done_number];
         Point const above = row ? point(done, row - 1) : board_row ? UNKNOWN : OUTSIDE_BOARD;
@@ -448,7 +474,8 @@ inline auto ContactLookAhead::before_point(Strip const& strip, Table const& afte
 inline auto ContactLookAhead::make_rows(Strip& strip, Table const& at_end, bool keeps_rows) const -> Table {
     std::vector<Table> after_rows(strip.nr_rows + 1), after_joined(strip.nr_rows + 1);
     after_rows[strip.nr_rows] = before_row_below(strip, at_end);
-    for (int row = strip.nr_rows - 1; row >= 0; --row) {
+    int const last_to_make = keeps_rows ? KEPT_ROWS : 0;
+    for (int row = strip.nr_rows - 1; row >= last_to_make; --row) {
         after_rows[row] = before_point(strip, after_rows[row+1], after_joined[row+1], row, false);
         if (row) after_joined[row] = before_point(strip, after_rows[row+1], after_joined[row+1], row, true);
         if (!keeps_rows || (row + 1 < strip.nr_rows && (row + 1) % KEPT_ROWS)) {
@@ -473,45 +500,58 @@ inline void ContactLookAhead::make_missing_rows(Strip& strip, int nr_done) const
 
 inline void ContactLookAhead::go_to(int board_column) {
     board_column_ = board_column;
-    for (size_t i = 0; i < strips_.size(); ++i) {
+    for_each_strip([&](size_t i) {
         Strip& strip = strips_[i];
         strip.after_rows.clear();
         strip.after_joined.clear();
         for (int before = 0; before < board_column; ++before) strip.at_start[before] = Table();
         if (!strip.at_start[board_column+1].nr_rooms) strip.at_start[board_column+1] = table_at_end(i);
-    }
+    });
 }
 
-// Only the strip of the newest point, or 2 at the row they share, needs tables for
-// the middle of a board column
-inline void ContactLookAhead::go_to_row(int row) {
+inline int ContactLookAhead::end_of_block(int first_row) const {
+    // The strip that has this row, and not as the one that belongs to the strip above
+    size_t i = strips_.size() - 1;
+    while (i && first_row <= strips_[i].top_row) --i;
+    Strip const& strip = strips_[i];
+    int const nr_kept_before = (first_row - strip.top_row) / KEPT_ROWS;
+    int const end_row = strip.top_row + std::min((nr_kept_before + 1) * KEPT_ROWS, strip.nr_rows);
+    // The last row belongs to the next strip too, and needs tables of both. To have few
+    // tables of this strip at that moment that row is a block of its own
+    bool const is_shared = end_row == strip.top_row + strip.nr_rows && end_row < height_;
+    return is_shared && first_row < end_row - 1 ? end_row - 1 : end_row;
+}
+
+inline void ContactLookAhead::go_to_rows(int first_row, int end_row) {
     for (auto& by_thread: remembered_)
         for (auto& others: by_thread) others.made_from.clear();
-    for (Strip& strip: strips_) {
-        int const nr_done = row + 1 - strip.top_row;
+    for_each_strip([&](size_t i) {
+        Strip& strip = strips_[i];
+        // After the last row of the board the table for the next board column is used.
+        // At another last row the point below it is still to come
         bool const has_row_below = strip.top_row + strip.nr_rows < height_;
-        if (nr_done <= 0) continue;
-        if (nr_done > strip.nr_rows || (nr_done == strip.nr_rows && !has_row_below)) {
-            strip.after_rows.clear();
-            strip.after_joined.clear();
-            continue;
-        }
+        int const last_in_middle = strip.nr_rows - !has_row_below;
+        // The tables for columns with this many rows of the strip done are used. That is
+        // for the strip with these rows, or for 2 strips at the row they share
+        int const least_done = std::max(first_row + 1 - strip.top_row, 1);
+        int const most_done  = std::min(end_row - strip.top_row, last_in_middle);
+        if (least_done > most_done) return;
         if (strip.after_rows.empty()) make_rows(strip, strip.at_start[board_column_+1], true);
-        make_missing_rows(strip, nr_done);
-        // After the last row of the board the table for the next board column is
-        // used
-        for (int i = 0; i <= strip.nr_rows; ++i)
-            if (i < nr_done || (i > nr_done && !has_row_below && nr_done == strip.nr_rows - 1)) {
-                strip.after_rows[i] = Table();
-                strip.after_joined[i] = Table();
-            }
-    }
+        make_missing_rows(strip, least_done);
+        // The tables for the next blocks are made from the ones that are kept
+        bool const has_more_blocks = most_done < last_in_middle;
+        for (int nr_done = most_done + 1; nr_done <= strip.nr_rows; ++nr_done) {
+            bool const is_kept = nr_done % KEPT_ROWS == 0 || nr_done == strip.nr_rows;
+            if (!has_more_blocks || !is_kept) forget(strip, nr_done);
+        }
+    });
 }
 
-inline Rows ContactLookAhead::rows_of_strip(int row) const {
-    size_t i = 0;
-    while (i + 1 < strips_.size() && strips_[i+1].top_row + 1 <= row) ++i;
-    return strips_[i].counted_rows << strips_[i].top_row;
+inline void ContactLookAhead::forget_rows(int end_row) {
+    for (Strip& strip: strips_)
+        if (!strip.after_rows.empty())
+            for (int nr_done = 0; nr_done <= std::min(end_row - strip.top_row, strip.nr_rows); ++nr_done)
+                forget(strip, nr_done);
 }
 
 inline auto ContactLookAhead::find(Strip const& strip, Column const& column, int row) const -> FromTable {

@@ -7,9 +7,9 @@ PROGRAMS = prove_liberties test_small_boards test_group_search check_lowest_chan
 
 all: prove_liberties
 
-HEADERS = board_rules.hpp contact_look_ahead.hpp covered_columns.hpp count_groups.hpp general_rule.hpp go_back.hpp \
-	group_search.hpp look_ahead.hpp lowest_sum.hpp memory_blocks.hpp packed_columns.hpp parallel_lists.hpp \
-	part_matcher.hpp relative_prover.hpp waste_limits.hpp
+HEADERS = board_rules.hpp column_portions.hpp contact_look_ahead.hpp covered_columns.hpp count_groups.hpp \
+	general_rule.hpp go_back.hpp group_search.hpp look_ahead.hpp lowest_sum.hpp memory_blocks.hpp \
+	packed_columns.hpp parallel_lists.hpp part_matcher.hpp relative_prover.hpp waste_limits.hpp
 
 # ccache only caches compiling, so linking is a separate step
 $(PROGRAMS): %: %.o

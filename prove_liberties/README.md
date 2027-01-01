@@ -49,11 +49,11 @@ Other heights, from 7 up:
 | height | time | memory |
 |---|---|---|
 | 16 | 0.6 s | 18 MB |
-| 19 | 2.5 s | 42 MB |
-| 20 | 6 s | 70 MB |
-| 22 | 23 s | 0.15 GB |
-| 23 | 57 s | 0.27 GB |
-| 25 | 5.6 minutes | 0.7 GB |
+| 19 | 2.2 s | 41 MB |
+| 20 | 4.7 s | 61 MB |
+| 22 | 18 s | 0.12 GB |
+| 23 | 53 s | 0.21 GB |
+| 25 | 5.5 minutes | 0.5 GB |
 
 Of this only a small part is for the widths that are a multiple of 3. The program does these first, from width 6 up, and shows that result separately. With `--only_multiples_of_3` it does nothing else. That is possible for much higher boards:
 
@@ -68,7 +68,7 @@ Of this only a small part is for the widths that are a multiple of 3. The progra
 | 32 | 0.9 s | 93 MB |
 | 40 | 8 s | 0.8 GB |
 
-For the heights in the table above this one long lists of columns are stored in files in the current directory. `--list_directory` chooses another directory, and with `--list_directory ""` they stay in memory. The files are never visible and disappear when the program stops, also after a crash. `--less_memory` uses less memory, but it takes more time: height 22 in 29 s with 0.10 GB, height 23 in 92 s with 0.15 GB and height 25 in 8.4 minutes with 0.4 GB.
+For the heights in the table above this one long lists of columns are stored in files in the current directory. `--list_directory` chooses another directory, and with `--list_directory ""` they stay in memory. The files are never visible and disappear when the program stops, also after a crash. `--less_memory` uses less memory, but it takes more time: height 22 in 26 s with 0.10 GB, height 23 in 81 s with 0.14 GB and height 25 in 8.4 minutes with 0.4 GB.
 
 By default the program uses all processors. `--threads` leaves some for other programs. On a computer that does nothing else `OMP_WAIT_POLICY=active ./prove_liberties ...` can be a few percent faster, but it is more than 10 times slower if other programs also use the processors.
 
@@ -608,7 +608,7 @@ Column F **covers** column G if
 
 So covered columns can be dropped. The program compares columns with the same stones and with 1 stone more. Of two columns that cover each other it keeps both, so going from a dropped column to one that covers it never comes back to the same one, and in the end there is one that is not dropped. (Columns that cover each other have the same stones, open points and numbers of liberties and chains. They only differ in the joined point, or one is the upside down version of the other.) A lean group turned upside down is also lean. So after a complete board column F may also be the upside down version of a column. This drops columns only if there is one that is good for H or one that is good for H upside down, and of each column and its upside down version both are used later. From now on "a column that is good for H" also means that for H upside down.
 
-It doesn't matter when covered columns are dropped. The program does it after every third row, counted back from the last one, and after a complete board column for the complete list.
+It doesn't matter when covered columns are dropped. The program does it after the last row of each of the 3 strips of rows that are used for looking ahead, and after a complete board column for the complete list. In between it also compares columns that are in the same portion, see [Dividing the work over the threads](#dividing-the-work-over-the-threads).
 
 **Lemma 16.** Let F be good for the first points of H. If H after a later board column `c` is within the limit, looking ahead to the end of that board column does not drop F.
 
@@ -674,7 +674,7 @@ where the starts and the joins are those until the last board column is added. T
 
 For each strip, each front of the strip, each group and each possible room there is a table with the lowest waste in the strip that gives at least that room. This includes the stones next to a liberty and the open points without a stone at the other side, with the best front that any right part of the group has in this strip. The tables are calculated from the end backwards, with the same overlapping rows and the same guesses as in section 5. So for a real group they never have more waste or less room than there really is. The column is dropped if for no group the room can be divided over the strips with a total waste within the budget.
 
-In the tables the room is counted relative to the number of series in the front, and to a part of the needed contacts that is given to each strip. This only moves numbers from one side to the other. The tables for the rows of a board column are only in memory when that board column is being added. For most rows they are calculated again when they are needed.
+In the tables the room is counted relative to the number of series in the front, and to a part of the needed contacts that is given to each strip. This only moves numbers from one side to the other. The tables for the rows of a board column are only in memory when that board column is being added. Even then only those after every third row of a strip stay in memory. The ones in between are calculated again for the 3 rows where points are being added.
 
 ### Matching
 
@@ -746,6 +746,16 @@ It is not proven that this always finds a group. If it doesn't, the program says
 
 If the proof finds a combination that beats the formula the same search is done with the budget `B(n)`. If that finds a real group the formula is wrong. If not, nothing is proven: the search can miss groups.
 
+### Dividing the work over the threads
+
+The program adds the points of a board column strip by strip, with the same 3 strips of rows as for looking ahead. Adding the points of a strip only changes the front in its rows and in the row above it, where an open point can become a liberty. These rows are the *window*. The stones, liberties and open points in the other rows are the *surroundings*. Columns with different surroundings stay different until the strip is done.
+
+So columns with the same surroundings go to the same *portion*. One thread adds the points of the strip to the columns of a portion, and merges equal ones. It doesn't have to wait for other threads, because these can't have equal columns. There are many more portions than threads, so at the end of a strip no thread waits long for the others. Then all threads together sort the columns, drop covered ones, and divide them again for the next strip.
+
+The columns are sorted by their surroundings before they are divided, so columns in portions that follow each other are similar. After the last strip the complete result can be a very long list, but it is never in memory as a whole. The rows above this strip never change again in this board column, so columns from different portions can't become equal. As soon as some portions together have made 2 million columns, these are sorted, covered ones are dropped, and they are used. When joining that means they are matched with the right parts and forgotten. Only then the program continues with the other portions. A column that is only covered by one from another piece is not dropped, but that is seldom and never wrong.
+
+When looking ahead to the right parts the tables for all rows of a strip would need a lot of memory. Therefore the last board column for joining is done in *blocks* of at most 3 rows. Before a block all threads together calculate the tables for its rows, and after it these are dropped. The row where 2 strips overlap needs tables for both strips, so it is a block of its own. The portions stay the same until the end of the strip. After a block each thread drops the columns that are covered by another one in the same portion. That leaves less work for the next block. After the last row of the strip the complete list is compared.
+
 ### Memory
 
 This changes nothing in what is proven:
@@ -753,7 +763,7 @@ This changes nothing in what is proven:
 - A long list is divided into parts by the stones of its columns in the bottom rows. A board column is added to one part at a time. Columns from different parts stay different until these rows are reached, so nearly no work is done twice. The results are merged, and equal and covered columns are dropped once more.
 - With `--less_memory` the groups of right parts are used in portions of 95. For each portion the last board column is added again to the complete list, looking ahead only to the groups in that portion, and the result is only matched with these. Every right part is in one portion, so every combination is still tried. The tables for looking ahead then stay small. The groups are also finer (the number of stones in a strip is not divided by 2), and lists are divided into smaller parts.
 - Lists are stored as the differences between sorted columns, and long ones are in files.
-- The columns that are being worked on, and the limits of `--count`, are in blocks of 16 GB of address space. Only the pages of a block that are written use memory. When a list is not needed anymore, the next list uses its block again. So the threads seldom have to wait for new memory from the system. If the system does not let programs reserve more memory than there is (`/proc/sys/vm/overcommit_memory` is 2), or there is a limit from `ulimit -v` or `ulimit -d`, the program uses normal memory. That takes a bit more time.
+- The columns that are being worked on, and the limits of `--count`, are in blocks of 16 GB of address space. Only the pages of a block that are written use memory. When a list is not needed anymore, the next list uses its block again. So the threads seldom have to wait for new memory from the system. Before columns are matched with the right parts the pages of all blocks that are not in use go back to the system, because matching needs a lot of other memory. If the system does not let programs reserve more memory than there is (`/proc/sys/vm/overcommit_memory` is 2), or there is a limit from `ulimit -v` or `ulimit -d`, the program uses normal memory. That takes a bit more time.
 
 ## 9. All boards with no side that is a multiple of 3
 

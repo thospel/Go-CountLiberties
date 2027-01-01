@@ -128,13 +128,11 @@ inline LookAhead::LookAhead(int height, int nr_board_columns, bool starts_at_lef
     nr_wastes_{most_waste + 1},
     patterns_{most_strip_rows(height, nr_strips)}
 {
-    for (int i = 0, first_own_row = 0; i < nr_strips; ++i) {
-        // If the rows can't be divided equally the first strips are larger
-        int const nr_own_rows = (height - first_own_row + nr_strips - i - 1) / (nr_strips - i);
+    std::vector<int> const bounds = strip_bounds(height, nr_strips);
+    for (int i = 0; i < nr_strips; ++i) {
         bool const overlaps = i > 0;
-        strips_.push_back(Strip{first_own_row - overlaps, nr_own_rows + overlaps, overlaps,
+        strips_.push_back(Strip{bounds[i] - overlaps, bounds[i+1] - bounds[i] + overlaps, overlaps,
                     std::vector<Rooms>(nr_board_columns + 1), std::vector<Rooms>()});
-        first_own_row += nr_own_rows;
     }
     for (auto& strip: strips_) {
         strip.at_start[nr_board_columns] = rooms_at_target(strip, target);
