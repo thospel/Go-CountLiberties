@@ -81,6 +81,15 @@ struct Column {
     int  waste;
 };
 
+// Divides the rows into strips of about the same size. If that is not possible the first
+// ones are larger. Strip i has the rows from result[i] until result[i+1]
+inline std::vector<int> strip_bounds(int height, int nr_strips) {
+    std::vector<int> bounds(1, 0);
+    for (int nr_left = nr_strips; nr_left > 0; --nr_left)
+        bounds.push_back(bounds.back() + (height - bounds.back() + nr_left - 1) / nr_left);
+    return bounds;
+}
+
 // The rows of a board of this height
 inline Rows upside_down_rows(Rows rows, int height) {
     rows = (rows >> 1 & UINT64_C(0x5555555555555555)) | (rows & UINT64_C(0x5555555555555555)) << 1;

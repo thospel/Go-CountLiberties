@@ -59,6 +59,15 @@ class MemoryBlocks {
         std::lock_guard<std::mutex> lock(mutex_);
         free_.push_back(Block{place, space(nr_bytes), nr_bytes});
     }
+    // Blocks that are not in use don't use memory until they are taken again. This is for
+    // before a step that needs a lot of other memory
+    void give_pages_back() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (Block& block: free_) {
+            madvise(block.place, block.nr_used, MADV_DONTNEED);
+            block.nr_used = 0;
+        }
+    }
 
   private:
     // There is room for some 8000 of these blocks in the address space of a program

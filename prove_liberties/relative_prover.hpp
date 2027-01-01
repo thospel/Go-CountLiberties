@@ -19,6 +19,7 @@
 #include <parallel/algorithm>
 
 #include "board_rules.hpp"
+#include "column_portions.hpp"
 #include "contact_look_ahead.hpp"
 #include "covered_columns.hpp"
 #include "general_rule.hpp"
@@ -78,10 +79,12 @@ class RelativeProver {
     // Two parts of a board are joined after adding this number of board columns to
     // the left one. The right parts are also made by looking ahead this far
     static int const NR_AHEAD = 2;
-    // Strips of rows for the tables for looking ahead
+    // Strips of rows for the tables for looking ahead, and for dividing the work over
+    // the threads
     static int const NR_STRIPS = 3;
-    // Covered columns are dropped after every third row, and always after the last
-    static int const ROWS_BETWEEN_DROPS = 3;
+    // After the last row of a board column not many more columns than this are in memory
+    // at once
+    static size_t const MOST_MADE_AT_ONCE = 2000000;
     // To use less memory the program looks ahead to only this many groups of right
     // parts at once. This and the lane for the lowest of all fill the lanes
     static int const NR_GROUPS_IN_PORTION = 3 * ContactLookAhead::LANES_AT_ONCE - 1;
@@ -117,7 +120,9 @@ class RelativeProver {
         int nr_board_columns_;
     };
 
-    // Which new columns stay, for each of the lists that are made
+    // Which new columns stay, for each of the lists that are made. A board column is added
+    // in blocks of rows, see NothingToPrepare
+    class NothingToPrepare;
     class WithinLimitFilter;
     class LeftFilter;
     class RightFilter;
@@ -158,6 +163,17 @@ class RelativeProver {
     // The complete result as one list
     template <class Filter>
     List add_board_column(List const& list, bool is_first_board_column, Filter& filter);
+    // Adds the points in the rows from first_row until end_row, which are one strip, to
+    // all columns. Calls use(columns) for sorted pieces of the result without covered
+    // columns, until that returns false. Then the result is false. Only the last strip
+    // of the board has more than one piece
+    template <class Filter, class Use>
+    bool add_strip(PackedColumns columns, int first_row, int end_row, bool is_first_board_column,
+                   Filter& filter, Use const& use) const;
+    // Adds points in some rows of a strip to one of the portions
+    template <class Filter>
+    PackedColumns add_rows(ColumnPortions<Packed> const& portions, PackedColumns const& portion, int first_row, int end_row,
+                           bool is_first_board_column, Filter const& filter) const;
     // All columns with stones in the bottom rows from begin until end, that are used
     // as a number, see ColumnList::nr_by_low_stones()
     PackedColumns columns_with_low_stones(List const& list, SortedLists const& upside_down, size_t begin, size_t end) const;
@@ -246,13 +262,26 @@ RelativeProver<Packed>::RelativeProver(int height, Search const& search, bool us
 
 /* ========================================================================= */
 
+// What a filter has to do before points are added, here for filters without tables that
+// depend on the row
+template <class Packed>
+class RelativeProver<Packed>::NothingToPrepare {
+  public:
+    void start_board_column() {}
+    // The end of the block of rows that starts at this row, if that is before the end of
+    // the strip
+    int end_of_block(int) const { return INT_MAX; }
+    // The next points are in the rows from the first one until the second one
+    void start_block(int, int) {}
+    // The points in all rows before this one are added
+    void end_block(int) {}
+};
+
 // Looks ahead to the end of this board column
 template <class Packed>
-class RelativeProver<Packed>::WithinLimitFilter {
+class RelativeProver<Packed>::WithinLimitFilter : public NothingToPrepare {
   public:
     explicit WithinLimitFilter(RelativeProver const& prover) : prover_(prover) {}
-    void start_row(int) {}
-    Rows rows_to_sort_last(int) const { return 0; }
     bool is_kept(Column const& column, int row) const { return prover_.can_stay_within_limit(column, row, 0); }
 
   private:
@@ -261,11 +290,9 @@ class RelativeProver<Packed>::WithinLimitFilter {
 
 // Looks ahead to the end of this board column and of the next one
 template <class Packed>
-class RelativeProver<Packed>::LeftFilter {
+class RelativeProver<Packed>::LeftFilter : public NothingToPrepare {
   public:
     LeftFilter(RelativeProver const& prover) : prover_(prover) {}
-    void start_row(int) {}
-    Rows rows_to_sort_last(int) const { return 0; }
     bool is_kept(Column const& column, int row) const {
         for (int nr_more = NR_AHEAD - 1; nr_more >= 0; --nr_more)
             if (!prover_.can_stay_within_limit(column, row, nr_more)) return false;
@@ -278,11 +305,9 @@ class RelativeProver<Packed>::LeftFilter {
 
 // For the last board columns of a right part, nr_more is the number after this one
 template <class Packed>
-class RelativeProver<Packed>::RightFilter {
+class RelativeProver<Packed>::RightFilter : public NothingToPrepare {
   public:
     RightFilter(RelativeProver const& prover, int nr_more) : prover_(prover), nr_more_{nr_more} {}
-    void start_row(int) {}
-    Rows rows_to_sort_last(int) const { return 0; }
     bool is_kept(Column const& column, int row) const {
         return prover_.lowest_sum(column, row, nr_more_) <= prover_.right_limit_ &&
             (!nr_more_ || prover_.can_stay_within_limit(column, row, 0));
@@ -298,12 +323,10 @@ template <class Packed>
 class RelativeProver<Packed>::JoiningFilter {
   public:
     explicit JoiningFilter(ContactLookAhead& look_ahead) : look_ahead_(look_ahead) {}
-    // A list can be used in parts, so row 0 can come again
-    void start_row(int row) {
-        if (row == 0) look_ahead_.go_to(0);
-        look_ahead_.go_to_row(row);
-    }
-    Rows rows_to_sort_last(int row) const { return look_ahead_.rows_of_strip(row); }
+    void start_board_column() { look_ahead_.go_to(0); }
+    int end_of_block(int first_row) const { return look_ahead_.end_of_block(first_row); }
+    void start_block(int first_row, int end_row) { look_ahead_.go_to_rows(first_row, end_row); }
+    void end_block(int end_row) { look_ahead_.forget_rows(end_row); }
     bool is_kept(Column const& column, int row) const { return look_ahead_.can_finish(column, row); }
 
   private:
@@ -320,22 +343,19 @@ auto RelativeProver<Packed>::make_upside_down(List const& list) const -> SortedL
         size_t end = begin, nr_columns = 0;
         do nr_columns += list.slice_size(end++);
         while (end < list.nr_slices() && nr_columns + list.slice_size(end) <= columns_at_once_);
-        PackedColumns turned;
-        turned.reserve(nr_columns);
+        std::vector<PackedColumns> made(omp_get_max_threads());
         #pragma omp parallel
         {
             PackedColumns by_thread;
-            #pragma omp for schedule(dynamic, 4)
+            #pragma omp for schedule(dynamic, 4) nowait
             for (size_t slice = begin; slice < end; ++slice)
                 list.read_slice(slice, [&](Packed packed) {
                     Packed const upside_down = format_.upside_down(packed);
                     if (upside_down != packed) by_thread.push_back(upside_down);
                 });
-            #pragma omp critical
-            turned.insert(turned.end(), by_thread.begin(), by_thread.end());
+            made[omp_get_thread_num()].swap(by_thread);
         }
-        format_.sort_and_merge(turned);
-        result.all.append(turned);
+        result.all.append(format_.sorted_and_merged(made));
         result.begin_slices.push_back(result.all.nr_slices());
         begin = end;
     }
@@ -382,6 +402,82 @@ auto RelativeProver<Packed>::columns_with_low_stones(List const& list, SortedLis
 }
 
 template <class Packed>
+template <class Filter>
+auto RelativeProver<Packed>::add_rows(ColumnPortions<Packed> const& portions, PackedColumns const& portion, int first_row, int end_row,
+                                      bool is_first_board_column, Filter const& filter) const -> PackedColumns {
+    PackedColumns result, columns, next;
+    for (size_t begin = 0; begin < portion.size();) {
+        // Equal columns are only made from columns with the same surroundings. These are so
+        // few that all points are added before going on with the next ones
+        size_t end = begin + 1;
+        while (end < portion.size() && portions.have_same_surroundings(portion[begin], portion[end])) ++end;
+        columns.assign(portion.begin() + begin, portion.begin() + end);
+        begin = end;
+        for (int row = first_row; row < end_row; ++row) {
+            next.clear();
+            for (Packed packed: columns)
+                add_point(height_, format_.unpack(packed), row, is_first_board_column, [&](Column const& column) {
+                    if (filter.is_kept(column, row)) next.push_back(format_.pack(column));
+                });
+            // The first of equal fronts has the lowest waste
+            std::sort(next.begin(), next.end());
+            next.erase(std::unique(next.begin(), next.end(), [&](Packed a, Packed b) {
+                return format_.front(a) == format_.front(b);
+            }), next.end());
+            columns.swap(next);
+        }
+        result.insert(result.end(), columns.begin(), columns.end());
+    }
+    return result;
+}
+
+template <class Packed>
+template <class Filter, class Use>
+bool RelativeProver<Packed>::add_strip(PackedColumns columns, int first_row, int end_row, bool is_first_board_column,
+                                       Filter& filter, Use const& use) const {
+    ColumnPortions<Packed> portions(format_, columns, first_row, end_row);
+    int row = first_row, block_end;
+    for (; (block_end = filter.end_of_block(row)) < end_row; row = block_end) {
+        filter.start_block(row, block_end);
+        #pragma omp parallel for schedule(dynamic, 1)
+        for (size_t i = 0; i < portions.size(); ++i) {
+            PackedColumns portion = add_rows(portions, portions[i], row, block_end, is_first_board_column, filter);
+            // Dropping covered columns leaves less work for the next block
+            std::sort(portion.begin(), portion.end());
+            covered_columns_.erase(portion, block_end - 1);
+            portions.sort_by_surroundings(portion);
+            // Without the space that is not used
+            portions[i] = PackedColumns(portion);
+        }
+        filter.end_block(block_end);
+    }
+
+    // The last block. The rows above the last strip of the board never change again, so
+    // columns from different portions stay different. Then the result is passed on in
+    // pieces, to never have a list of all of them in memory
+    size_t const most_at_once = end_row == height_ ? MOST_MADE_AT_ONCE : SIZE_MAX;
+    filter.start_block(row, end_row);
+    for (size_t begin = 0, end = 0; begin < portions.size(); begin = end) {
+        size_t nr_made = 0;
+        #pragma omp parallel
+        for (;;) {
+            size_t i;
+            #pragma omp critical
+            i = nr_made < most_at_once && end < portions.size() ? end++ : portions.size();
+            if (i == portions.size()) break;
+            portions[i] = PackedColumns(add_rows(portions, portions[i], row, end_row, is_first_board_column, filter));
+            #pragma omp critical
+            nr_made += portions[i].size();
+        }
+        if (end == portions.size()) filter.end_block(end_row);
+        PackedColumns made = portions.take_sorted(begin, end);
+        covered_columns_.erase(made, end_row - 1);
+        if (!use(made)) return false;
+    }
+    return true;
+}
+
+template <class Packed>
 template <class Filter, class Use>
 void RelativeProver<Packed>::add_board_column(List const& list, bool is_first_board_column, Filter& filter, Use const& use) {
     SortedLists const upside_down = make_upside_down(list);
@@ -389,6 +485,7 @@ void RelativeProver<Packed>::add_board_column(List const& list, bool is_first_bo
     size_t nr_total = 0, nr_done = 0;
     for (size_t nr_columns: nr_by_low_stones) nr_total += nr_columns;
     double next_message = seconds() + 60;
+    std::vector<int> const bounds = strip_bounds(height_, NR_STRIPS);
 
     // Columns with different stones in the bottom rows stay different until these
     // rows are reached. So nearly no work is done twice
@@ -398,43 +495,27 @@ void RelativeProver<Packed>::add_board_column(List const& list, bool is_first_bo
             nr_columns += nr_by_low_stones[end++];
         if (!nr_columns) break;
         PackedColumns columns = columns_with_low_stones(list, upside_down, begin, end);
-        for (int row = 0; row < height_; ++row) {
-            filter.start_row(row);
-            if (Rows const last_rows = filter.rows_to_sort_last(row)) {
-                Packed const ignored = (static_cast<Packed>(last_rows) << height_ | last_rows) << format_.open_shift() |
-                    ((static_cast<Packed>(1) << format_.open_shift()) - 1);
-                __gnu_parallel::sort(columns.begin(), columns.end(), [&](Packed a, Packed b) {
-                    Packed const first_a = a & ~ignored, first_b = b & ~ignored;
-                    return first_a != first_b ? first_a < first_b : a < b;
-                });
+        // A list can be used in parts, so the board column can start again
+        filter.start_board_column();
+        for (int i = 0; i < NR_STRIPS - 1; ++i)
+            add_strip(std::move(columns), bounds[i], bounds[i+1], is_first_board_column, filter, [&](PackedColumns& made) {
+                columns.swap(made);
+                return true;
+            });
+        bool const goes_on = add_strip(std::move(columns), bounds[NR_STRIPS-1], height_, is_first_board_column, filter,
+                                       [&](PackedColumns& made) {
+            // Of a column and its upside down version one is stored
+            #pragma omp parallel for schedule(static)
+            for (size_t i = 0; i < made.size(); ++i) {
+                Column column = format_.unpack(made[i]);
+                --column.waste;
+                Packed const finished = format_.pack(column);
+                made[i] = std::min(finished, format_.upside_down(finished));
             }
-            std::vector<PackedColumns> made(omp_get_max_threads());
-            #pragma omp parallel
-            {
-                PackedColumns by_thread;
-                // An empty point and a stone
-                reserve_most(by_thread, 2 * columns.size());
-                #pragma omp for schedule(dynamic, 512) nowait
-                for (size_t i = 0; i < columns.size(); ++i)
-                    add_point(height_, format_.unpack(columns[i]), row, is_first_board_column, [&](Column const& column) {
-                        if (filter.is_kept(column, row)) by_thread.push_back(format_.pack(column));
-                    });
-                made[omp_get_thread_num()].swap(by_thread);
-            }
-            PackedColumns().swap(columns);
-            columns = format_.sorted_and_merged(made);
-            if ((height_ - 1 - row) % ROWS_BETWEEN_DROPS == 0) covered_columns_.erase(columns, row);
-        }
-        // Of a column and its upside down version one is stored
-        #pragma omp parallel for schedule(static)
-        for (size_t i = 0; i < columns.size(); ++i) {
-            Column column = format_.unpack(columns[i]);
-            --column.waste;
-            Packed const finished = format_.pack(column);
-            columns[i] = std::min(finished, format_.upside_down(finished));
-        }
-        format_.sort_and_merge(columns);
-        if (!use(columns)) return;
+            format_.sort_and_merge(made);
+            return use(made);
+        });
+        if (!goes_on) return;
         begin = end;
         nr_done += nr_columns;
         if (!is_quiet_ && seconds() > next_message) {
@@ -724,11 +805,9 @@ template <class Packed>
 auto RelativeProver<Packed>::group_right_parts(PackedColumns const& right_parts) const -> std::vector<RightGroup<Packed>> {
     std::map<std::vector<int>, RightGroup<Packed>> groups_by_key;
     std::vector<Rows> strips;
-    for (int i = 0, first_row = 0; i < NR_STRIPS; ++i) {
-        int const nr_rows = (height_ - first_row + NR_STRIPS - i - 1) / (NR_STRIPS - i);
-        strips.push_back(((static_cast<Rows>(1) << nr_rows) - 1) << first_row);
-        first_row += nr_rows;
-    }
+    std::vector<int> const bounds = strip_bounds(height_, NR_STRIPS);
+    for (int i = 0; i < NR_STRIPS; ++i)
+        strips.push_back((static_cast<Rows>(1) << bounds[i+1]) - (static_cast<Rows>(1) << bounds[i]));
     for (Packed packed: right_parts) {
         Column const column = format_.unpack(packed);
         Rows const stones = upside_down_rows(column.stones, height_);
@@ -778,6 +857,7 @@ void RelativeProver<Packed>::join(List const& left, PackedColumns&& right_parts,
         JoiningFilter last_filter(look_ahead);
         add_board_column(between, false, last_filter, [&](PackedColumns const& columns) {
             nr_joined += columns.size();
+            MemoryBlocks::get().give_pages_back();
             is_stopped = !use(between, columns, right_tree);
             return !is_stopped;
         });
