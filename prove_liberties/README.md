@@ -175,7 +175,7 @@ For example:
      width  9:  39,                   18 groups (   0.0 s,        92 columns,     4336 KiB)
       General rule for width >= 4: 16 [+4 +6 +3] (4 * 0.0s user, 0.0s real)
 
-The [main README](../README.md#output) explains these lines. The general rule is about the number of liberties. There is no such simple rule for the number of groups.
+The [main README](../README.md#output) explains these lines. The general rule is about the number of liberties. There is no such simple rule for the number of groups, except on boards with a side that is a multiple of 3. For these [COUNT_PROOF.md](COUNT_PROOF.md) proves the number for every size, and describes all these groups. That proof is also verified in [Lean 4](../lean/README.md#the-best-groups-on-boards-with-a-side-that-is-a-multiple-of-3).
 
 These are the numbers for square boards:
 
