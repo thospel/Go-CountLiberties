@@ -4,14 +4,15 @@
 //     ./check_repair                 # boards of at most 56 points, 100 sets each
 //     ./check_repair 72 300          # at most 72 points, 300 sets each
 //
-// The program first shows the three steps in arXiv 2109.14108 that need a repair,
-// as boards, and what the repaired proof does with the same boards. After that it
+// The program first shows counterexamples to three steps in arXiv 2109.14108, as
+// boards, and what the repaired proof does with the same boards. After that it
 // tests the repaired proof.
 //
-// Words used in this file:
+// Words used in this file (point, stone and board after the game of Go):
 //   point (x, y)  column x (1 to width) and row y (1 to height). Row 1 is
 //                 printed at the bottom.
-//   stone         a point that is in the set.
+//   stone         a point that is in the set. Other points are empty.
+//   board         a set of stones on a grid.
 //   dominated     a point is dominated if it is a stone or is next to a stone.
 //   valid set     a set of stones that is connected and dominates all points (a
 //                 connected dominating set).
@@ -716,7 +717,7 @@ void print_step(const Board& before, const Board& after) {
 //     .#...-.    .#....+      ? not dominated: (6, 4)
 //     #######    #######
 //     .......    .......
-void show_example_for_lemma_4_12() {
+void show_counterexample_to_exchange() {
     const Board before({".#.....",
                         ".#.####",
                         ".###...",
@@ -732,8 +733,8 @@ void show_example_for_lemma_4_12() {
     paper.remove({p + 2, q - 2});
     paper.add({p + 1, q});
     paper.add({p + 3, q - 2});
-    std::cout << "Lemma 4.12, case (c), figure 11 (19-1), with p' = 2, p = 4, "
-                 "q = 5\n\n  The step in the paper:\n\n";
+    std::cout << "Counterexample to the step in the proof of lemma 4.12, case (c), "
+                 "figure 11 (19-1),\nwith p' = 2, p = 4, q = 5\n\n  The step in the paper:\n\n";
     print_step(before, paper);
 
     // Base: row 2, column 2, and row 5 up to column 4.
@@ -763,7 +764,7 @@ void show_example_for_lemma_4_12() {
 //     ..-.       ....
 //     ####       ####
 //     ....       ....
-void show_example_for_lemma_4_13() {
+void show_counterexample_to_lemma_4_12() {
     const Board before({"###.",
                         "..#.",
                         "..#.",
@@ -772,8 +773,8 @@ void show_example_for_lemma_4_13() {
 
     Board paper = before;
     paper.remove({3, 3});
-    std::cout << "Lemma 4.13, figure 12 (7): lemma 4.12 applied to row 5, with "
-                 "p' = 0, p = 2, q = 5\n\n  Without (3, 3), as condition (Q4) "
+    std::cout << "Counterexample to lemma 4.12 itself, with p' = 0, p = 2, q = 5,\n"
+                 "where the proof of lemma 4.13 uses it, figure 12 (7)\n\n  Without (3, 3), as condition (Q4) "
                  "for p = 3 asks:\n\n";
     print_step(before, paper);
 
@@ -838,7 +839,7 @@ int fewest_irregular_stones(const Board& regular, int p, int q,
 //     .#...           .#.#.
 //     #####           #####
 //     .....           .....
-void show_example_for_lemma_4_7() {
+void show_counterexample_to_reason_in_lemma_4_7() {
     const Board two_stones({".#.#.",
                             ".#.#.",
                             ".#...",
@@ -846,9 +847,9 @@ void show_example_for_lemma_4_7() {
                             "....."});
     Board repaired = two_stones;
     repaired.add({4, 3});
-    std::cout << "Lemma 4.7, case (c-1), on the 5 x 5 grid: 2 irregular stones "
-                 "dominate the last 4 points,\n  and the third one connects them:"
-                 "\n\n";
+    std::cout << "Counterexample to the reason in the proof of lemma 4.7, case "
+                 "(c-1), on the 5 x 5 grid:\n2 irregular stones dominate the last 4 "
+                 "points, and the third one connects them\n\n";
     print_step(two_stones, repaired);
 
     std::cout << "  The fewest irregular stones in the last corner:\n\n";
@@ -975,9 +976,12 @@ int main(int argc, char** argv) {
     const int max_points = argc > 1 ? std::atoi(argv[1]) : 56;
     if (argc > 2) sets_per_situation = std::atoi(argv[2]);
 
-    show_example_for_lemma_4_12();
-    show_example_for_lemma_4_13();
-    show_example_for_lemma_4_7();
+    std::cout << "The vertices of the grid are called points, and the vertices in "
+                 "the set are called\nstones (both after the game of Go). In the "
+                 "pictures # is a stone.\n\n";
+    show_counterexample_to_exchange();
+    show_counterexample_to_lemma_4_12();
+    show_counterexample_to_reason_in_lemma_4_7();
     case_count.clear();
 
     const int shortest_side = 4;

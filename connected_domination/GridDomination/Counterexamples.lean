@@ -2,12 +2,15 @@ import GridDomination.Theorem
 import Mathlib.Data.Int.Range
 
 /-!
-# The examples of `REPAIRS.md`
+# The counterexamples of `REPAIRS.md`
 
-The 3 examples on small boards, for lemmas 4.7, 4.12 and 4.13 of the paper. The comment at each theorem
-says what exactly it is about: a lemma, or only a step or a reason in a proof.
+`board_4_5` is a counterexample to lemma 4.12 (i) itself. The boards of 7 × 7, 5 × 5 and 5 × 4 are
+counterexamples to a step or a reason in a proof, and the lemmas there are not affected. The comment at
+each theorem says what exactly it is a counterexample to.
 
-A set of stones is a finite set of points `(x, y)`, with `x` from 1 to `m` and `y` from 1 to `n`.
+The vertices of the grid are called points, the vertices in the set are called stones, and a set of stones
+on a grid of a fixed size is called a board (all after the game of Go). A point is `(x, y)`, with
+`x` from 1 to `m` and `y` from 1 to `n`.
 `connectedCover_iff` in `GridDomination/Theorem.lean` says that `ConnectedCover m n` is the same as a
 connected dominating set of the grid graph.
 -/
@@ -105,7 +108,7 @@ theorem isMCDS_of_card {m n : ℕ} (hm : 4 ≤ m) (hn : 4 ≤ n) (C : ConnectedC
 /-- Checks the conditions of `RowRegular` or `ColumnRegular` on a board of a fixed size, point by point. -/
 macro "check_regular" : tactic => `(tactic| (constructor <;> decide +kernel))
 
-/-! ### Example 1: lemma 4.12, case (c), figure 11 (19-1) -/
+/-! ### A step in the proof of lemma 4.12, case (c), figure 11 (19-1) -/
 
 /-- The step of figure 11 (19-1): `(p+2, q-1)` and `(p+2, q-2)` are removed, and `(p+1, q)` and
 `(p+3, q-2)` are added. -/
@@ -132,8 +135,8 @@ with `p = 4` and `q = 5`: `(p+1, q)`, `(p+2, q)`, `(p+1, q-2)` and `(p, q-1)` ar
 `(p+2, q-2)` are stones, and `p + 3 ≤ m`. After the step no stone covers `(p+2, q-1)`, so the result is
 not a dominating set.
 
-This is about the step, not about the statement of the lemma. -/
-theorem example_step19_1 :
+This is a counterexample to the step, not to the lemma. -/
+theorem counterexample_step19_1 :
     IsMCDS 7 7 board_7_7 ∧ RowRegular 7 7 2 4 5 board_7_7 ∧
     ((5, 5) ∉ board_7_7 ∧ (6, 5) ∉ board_7_7 ∧ (5, 3) ∉ board_7_7 ∧ (4, 4) ∉ board_7_7 ∧
       (6, 4) ∈ board_7_7 ∧ (6, 3) ∈ board_7_7) ∧
@@ -143,7 +146,7 @@ theorem example_step19_1 :
       (by decide +kernel)) (by decide +kernel),
     by check_regular, by decide +kernel, by decide +kernel⟩
 
-/-! ### Example 2: lemma 4.12 for `p' = 0` and `q = 5`, and lemma 4.13 -/
+/-! ### Lemma 4.12 for `p' = 0` and `q = 5`, and the proof of lemma 4.13 -/
 
 /--
 ```
@@ -230,9 +233,9 @@ theorem ten_le_card (C : ConnectedCover 4 5 D) (r : RowRegular 4 5 0 3 5 D) : 10
 /-- `board_4_5` is an MCDS, and it is `(0, 5)-(2, 5)`-regular. Lemma 4.12 (i) with `p' = 0`, `p = 2` and
 `q = 5` says that there is also an MCDS that is `(0, 5)-(3, 5)`-regular. There is none.
 
-This is about the statement of lemma 4.12 (i). `longer_row` in `GridDomination/LongerRow.lean` has the cases
-that the routine uses. -/
-theorem example_row_5 :
+This is a counterexample to lemma 4.12 (i) itself. `longer_row` in
+`GridDomination/LongerRow.lean` has the cases that the routine uses. -/
+theorem counterexample_row_5 :
     IsMCDS 4 5 board_4_5 ∧ RowRegular 4 5 0 2 5 board_4_5 ∧
     ¬ ∃ D, IsMCDS 4 5 D ∧ RowRegular 4 5 0 3 5 D := by
   refine ⟨isMCDS_board_4_5, by check_regular, ?_⟩
@@ -242,9 +245,11 @@ theorem example_row_5 :
   have h3 : board_4_5.card = 9 := by decide +kernel
   omega
 
-/-- The reason in the proof of lemma 4.12: without `(3, 3)` the stones of `board_4_5` still cover everything,
-but they are not connected. -/
-theorem example_stone_for_connection :
+/-- Without `(3, 3)` the stones of `board_4_5` still cover everything, but they are not connected.
+
+This is a counterexample to a reason in the proof of lemma 4.12: that a stone of an MCDS can't exist if
+everything is covered without it. -/
+theorem counterexample_stone_for_connection :
     (3, 3) ∈ board_4_5 ∧ CoversAll 4 5 (board_4_5.erase (3, 3)) ∧
     ¬ ConnectedCover 4 5 (board_4_5.erase (3, 3)) :=
   ⟨by decide +kernel, by decide +kernel,
@@ -254,8 +259,9 @@ theorem example_stone_for_connection :
 /-- The situation of figure 12 (7) in the proof of lemma 4.13 exists: `board_4_5` is a
 `(0, 2)-(4, 2)`-regular MCDS, and `(1, 3)`, `(2, 3)` and `(2, 4)` are empty.
 
-This is about a step in the proof. The statement of lemma 4.13 is true, see `lemma_4_13`. -/
-theorem example_figure_12_7 :
+This is a counterexample to a step in the proof, which says that these 3 points can't all be empty. Lemma
+4.13 itself is true, see `lemma_4_13`. -/
+theorem counterexample_figure_12_7 :
     IsMCDS 4 5 board_4_5 ∧ RowRegular 4 5 0 4 2 board_4_5 ∧
     (1, 3) ∉ board_4_5 ∧ (2, 3) ∉ board_4_5 ∧ (2, 4) ∉ board_4_5 :=
   ⟨isMCDS_board_4_5, by check_regular, by decide +kernel, by decide +kernel, by decide +kernel⟩
@@ -307,7 +313,7 @@ theorem lemma_4_13 {m n : ℕ} (hm : 4 ≤ m) (hn : 4 ≤ n) (h : IsMCDS m n D) 
     · subst e; exact r.Q3 (by omega) rfl
     · exact r.Q2 (by omega) (by omega) x (by omega) (by omega)
 
-/-! ### Example 3: lemma 4.7, case (c) -/
+/-! ### A reason in the proof of lemma 4.7, case (c) -/
 
 /-- The points of the grid that no stone of `D` covers. -/
 def uncovered (m n : ℤ) (D : Finset Point) : Finset Point :=
@@ -321,9 +327,10 @@ def regular_5_5 : Finset Point :=
 `(4, 4)` and `(4, 5)` cover them, but then the set is not connected. With the 3 stones `(4, 3)`, `(4, 4)`
 and `(4, 5)` it is an MCDS, so 3 is the smallest number if the set must be connected.
 
-This is about the reason in the proof. The numbers in the lemma are right, see `card_others`
+This is a counterexample to the reason in the proof, that 3 stones are needed to cover the 4 points. The
+numbers in the lemma are right, see `card_others`
 in `GridDomination/LowerBound.lean`. -/
-theorem example_last_4_points :
+theorem counterexample_last_4_points :
     uncovered 5 5 regular_5_5 = {(4, 4), (5, 4), (4, 5), (5, 5)} ∧
     CoversAll 5 5 (regular_5_5 ∪ {(4, 4), (4, 5)}) ∧
     ¬ ConnectedCover 5 5 (regular_5_5 ∪ {(4, 4), (4, 5)}) ∧
@@ -343,8 +350,10 @@ def regular_5_4 : Finset Point :=
 
 /-- Case (c-2), `p' = m - 3` and `q' = n - 2`. The regular stones leave 2 points uncovered. The stone
 `(4, 4)` covers them, but then the set is not connected. With the 2 stones `(4, 3)` and `(4, 4)` it is
-an MCDS. Case (c-3) is the mirror image. -/
-theorem example_last_2_points :
+an MCDS. Case (c-3) is the mirror image.
+
+This is a counterexample to the reason in the proof, that 2 stones are needed to cover the 2 points. -/
+theorem counterexample_last_2_points :
     uncovered 5 4 regular_5_4 = {(4, 4), (5, 4)} ∧
     CoversAll 5 4 (regular_5_4 ∪ {(4, 4)}) ∧
     ¬ ConnectedCover 5 4 (regular_5_4 ∪ {(4, 4)}) ∧
