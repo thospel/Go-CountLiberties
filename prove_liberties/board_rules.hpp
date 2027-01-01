@@ -19,7 +19,10 @@
 // One bit per row. Bit 0 is the top row
 typedef uint64_t Rows;
 
-int const INFINITE = 10000;
+// More than the waste of any board: by lemma 1 in README.md that is at most 2 for each
+// point plus 2, and the widest board for --count has 24 rows of 1,000,000 points. The sum
+// of this number for each of 24 rows still fits in an int
+int const INFINITE = 50000000;
 
 inline int count_rows(Rows rows) { return __builtin_popcountll(rows); }
 // Number of series of stones directly below each other

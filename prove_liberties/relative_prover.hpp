@@ -139,7 +139,7 @@ class RelativeProver {
         return 2 * (column.waste + column.nr_chains - (nr_more + 1)) +
             ahead_.until_end(column.stones, column.open, column.is_joined, row, nr_more);
     }
-    // The same, using that there is at least 1 chain
+    // The same, as if there is only 1 chain. See "Limits" in README.md
     int lowest_sum_with_1_chain(Column const& column, int row, int nr_more) const {
         return 2 * (column.waste + 1 - (nr_more + 1)) +
             ahead_without_chains_.until_end(column.stones, column.open, column.is_joined, row, nr_more);

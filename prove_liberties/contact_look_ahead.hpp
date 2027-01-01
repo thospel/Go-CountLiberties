@@ -455,7 +455,7 @@ inline auto ContactLookAhead::before_point(Strip const& strip, Table const& afte
                     (next_done - next_first_done) * next_joined_size + nr_with_first(next_number) :
                     next_done * nr_next + next_number;
                 int const next_runs = count_counted_runs(strip, stones) + count_counted_runs(strip, next_stones << (row + 1));
-                // room before = room after - change
+                // room before = room after + change
                 int const change = next_runs - nr_runs - new_chains;
                 uint8_t const* const next_wastes = next.wastes.get() + next_front * next.nr_rooms * nr_lanes_;
                 for (int room = 0; room < before.nr_rooms; ++room) {

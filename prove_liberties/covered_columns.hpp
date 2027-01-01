@@ -43,7 +43,10 @@ class CoveredColumns {
         int least_liberties, most_chains;
     };
     // Compares the number of liberties of columns with the same number of points.
-    // This is 3 times that number, plus a constant
+    // This is 3 times that number, plus a constant, and plus 1 if the newest point is a
+    // stone that is not in the bottom row. That 1 doesn't matter: a column that covers
+    // another one also has a stone there if the other one has. If only the covering one has
+    // it, the comparison can be 1 too low, but the numbers themselves differ by multiples of 3
     static int liberties(Column const& column) {
         return 2 * column.nr_chains - count_rows(column.stones) - 2 * count_rows(column.open) - column.waste;
     }

@@ -244,9 +244,7 @@ class WasteLimits {
     // Special limits. IMPOSSIBLE: no waste is low enough. NO_LIMIT: no waste is too high.
     // A limit that is too high for 8 bits becomes NO_LIMIT, which never drops a wanted
     // group. That only happens for height 1.
-    // A limit that is too low for 8 bits becomes IMPOSSIBLE, which could drop a wanted
-    // group. But limits are never close to that: for each height from 4 to 19 the lowest
-    // one was calculated, and none is below 2 - 2 * height. For height 24 that is -46
+    // Limits that matter are never too low for 8 bits, see "Limits in 8 bits" in README.md
     enum : int { IMPOSSIBLE = INT8_MIN, NO_LIMIT = INT8_MAX };
 
     // The highest waste of the wanted groups
