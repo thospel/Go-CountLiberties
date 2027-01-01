@@ -58,23 +58,20 @@ lemma formula_both_one_more {v w : ℕ} (h4 : 4 ≤ h) (n4 : 4 ≤ n) (hh : h = 
 /-- After swapping the sides if needed, every board has one of these sides. -/
 lemma sides (h n : ℕ) (P : ℕ → ℕ → Prop) (swap : P n h → P h n)
     (two_more : ∀ h n, h % 3 ≠ 0 → n % 3 = 2 → P h n)
-    (one_multiple : ∀ h n, h % 3 ≠ 0 → n % 3 = 0 → P h n)
-    (both_one_more : ∀ h n, h % 3 = 1 → n % 3 = 1 → P h n)
-    (both_multiple : ∀ h n, h % 3 = 0 → n % 3 = 0 → h ≤ n → P h n) : P h n := by
+    (multiple : ∀ h n, n % 3 = 0 → (h % 3 ≠ 0 ∨ n ≤ h) → P h n)
+    (both_one_more : ∀ h n, h % 3 = 1 → n % 3 = 1 → P h n) : P h n := by
   have hh : h % 3 = 0 ∨ h % 3 = 1 ∨ h % 3 = 2 := by omega
   have hn : n % 3 = 0 ∨ n % 3 = 1 ∨ n % 3 = 2 := by omega
   rcases hn with n0 | n1 | n2
-  · by_cases h0 : h % 3 = 0
-    · rcases le_total h n with le | le
-      · exact both_multiple h n h0 n0 le
-      · exact swap (both_multiple n h n0 h0 le)
-    · exact one_multiple h n h0 n0
+  · by_cases smaller : h % 3 ≠ 0 ∨ n ≤ h
+    · exact multiple h n n0 smaller
+    · exact swap (multiple n h (by omega) (by omega))
   · rcases hh with h0 | h1 | h2
-    · exact swap (one_multiple n h (by omega) h0)
+    · exact swap (multiple n h h0 (by omega))
     · exact both_one_more h n h1 n1
     · exact swap (two_more n h (by omega) h2)
   · by_cases h0 : h % 3 = 0
-    · exact swap (one_multiple n h (by omega) h0)
+    · exact swap (multiple n h h0 (by omega))
     · exact two_more h n h0 n2
 
 /-- On a board with both sides at least 4, a group that covers the board has at most as many liberties as
@@ -83,7 +80,7 @@ lemma large_le_formula (hh : 4 ≤ h) (hn : 4 ≤ n) : ∀ stones, IsGroup h n s
     Covers h n stones → #(liberties h n stones) ≤ formula h n := by
   revert hh hn
   refine sides h n (fun h n => 4 ≤ h → 4 ≤ n → ∀ stones, IsGroup h n stones → Covers h n stones →
-    #(liberties h n stones) ≤ formula h n) ?_ ?_ ?_ ?_ ?_
+    #(liberties h n stones) ≤ formula h n) ?_ ?_ ?_ ?_
   · intro swapped hh hn stones G C
     rw [formula_swap, ← card_liberties_mirror]
     exact swapped hn hh _ G.mirror C.mirror
@@ -94,10 +91,10 @@ lemma large_le_formula (hh : 4 ≤ h) (hn : 4 ≤ n) : ∀ stones, IsGroup h n s
     have total := card_liberties G C
     subst hw
     nlinarith
-  · intro h n h3 n3 hh hn stones G C
+  · intro h n n3 smaller hh hn stones G C
     obtain ⟨w, hw⟩ : ∃ w, n = 3 * w := ⟨n / 3, by omega⟩
-    have lowest := G.stones_one_multiple C h3 hw (by omega)
-    have value := formula_multiple hh hn hw (.inl h3)
+    have lowest := G.stones_multiple C hw (by omega) smaller
+    have value := formula_multiple hh hn hw smaller
     have total := card_liberties G C
     subst hw
     nlinarith
@@ -109,22 +106,13 @@ lemma large_le_formula (hh : 4 ≤ h) (hn : 4 ≤ n) : ∀ stones, IsGroup h n s
     have total := card_liberties G C
     subst hv hw
     nlinarith
-  · intro h n h3 n3 le hh hn stones G C
-    obtain ⟨v, hv⟩ : ∃ v, h = 3 * v := ⟨h / 3, by omega⟩
-    obtain ⟨w, hw⟩ : ∃ w, n = 3 * w := ⟨n / 3, by omega⟩
-    have lowest := G.stones_both_multiple C hv hw (by omega) (by omega)
-    have value := formula_multiple hn hh hv (.inr le)
-    rw [formula_swap] at value
-    have total := card_liberties G C
-    subst hv hw
-    nlinarith
 
 /-- On a board with both sides at least 4, some group has at least as many liberties as the formula. -/
 lemma large_exists (hh : 4 ≤ h) (hn : 4 ≤ n) :
     ∃ stones, IsGroup h n stones ∧ formula h n ≤ #(liberties h n stones) := by
   revert hh hn
   refine sides h n (fun h n => 4 ≤ h → 4 ≤ n →
-    ∃ stones, IsGroup h n stones ∧ formula h n ≤ #(liberties h n stones)) ?_ ?_ ?_ ?_ ?_
+    ∃ stones, IsGroup h n stones ∧ formula h n ≤ #(liberties h n stones)) ?_ ?_ ?_ ?_
   · intro swapped hh hn
     obtain ⟨stones, G, le⟩ := swapped hn hh
     exact ⟨mirror stones, G.mirror, by rwa [formula_swap, card_liberties_mirror]⟩
@@ -133,10 +121,10 @@ lemma large_exists (hh : 4 ≤ h) (hn : 4 ≤ n) :
     obtain ⟨stones, G, le⟩ := comb_two_more hh (w := w) (by omega)
     have := formula_two_more hh hn h3 rfl (w := w)
     exact ⟨stones, G, by omega⟩
-  · intro h n h3 n3 hh hn
+  · intro h n n3 smaller hh hn
     obtain ⟨w, rfl⟩ : ∃ w, n = 3 * w := ⟨n / 3, by omega⟩
     obtain ⟨stones, G, le⟩ := comb_multiple hh (w := w) (by omega)
-    have := formula_multiple hh hn rfl (.inl h3) (w := w)
+    have := formula_multiple hh hn rfl smaller (w := w)
     exact ⟨stones, G, by omega⟩
   · intro h n h3 n3 hh hn
     obtain ⟨v, rfl⟩ : ∃ v, h = 3 * v + 1 := ⟨h / 3, by omega⟩
@@ -144,14 +132,6 @@ lemma large_exists (hh : 4 ≤ h) (hn : 4 ≤ n) :
     obtain ⟨stones, G, le⟩ := comb_both_one_more (v := v) (w := w) (by omega) (by omega)
     have := formula_both_one_more (v := v) (w := w) hh hn rfl rfl
     exact ⟨stones, G, by omega⟩
-  · intro h n h3 n3 le hh hn
-    -- The bar of the comb is along the shorter side, so this comb is seen in the mirror
-    obtain ⟨v, rfl⟩ : ∃ v, h = 3 * v := ⟨h / 3, by omega⟩
-    obtain ⟨stones, G, many⟩ := comb_multiple hn (w := v) (by omega)
-    have := formula_multiple hn hh rfl (.inr le) (w := v)
-    refine ⟨mirror stones, G.mirror, ?_⟩
-    rw [formula_swap, card_liberties_mirror]
-    omega
 
 /-- No group has more liberties than the formula. -/
 theorem liberties_le_formula (hh : 1 ≤ h) (hn : 1 ≤ n) (G : IsGroup h n stones) :

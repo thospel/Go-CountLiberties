@@ -166,7 +166,7 @@ lemma large_formula_add (hh : 4 ≤ h) (hn : 4 ≤ n) :
     formula h n + dominationFormula h n = h * n := by
   revert hh hn
   refine sides h n (fun h n => 4 ≤ h → 4 ≤ n → formula h n + dominationFormula h n = h * n)
-    ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_
   · intro swapped hh hn
     rw [formula_swap, dominationFormula_swap, Nat.mul_comm]
     exact swapped hn hh
@@ -178,14 +178,18 @@ lemma large_formula_add (hh : 4 ≤ h) (hn : 4 ≤ n) :
     unfold dominationFormula
     rw [if_neg (by omega), if_neg (by omega), if_neg h3, if_neg (by omega), if_neg (by omega), e]
     omega
-  · intro h n h3 n3 hh hn
+  · intro h n n3 smaller hh hn
     obtain ⟨w, hw⟩ : ∃ w, n = 3 * w := ⟨n / 3, by omega⟩
-    have value := formula_multiple hh hn hw (.inl h3)
+    have value := formula_multiple hh hn hw smaller
     have e : n * (h + 1) = 3 * (h * w) + 3 * w := by subst hw; ring
     have total : h * n = 3 * (h * w) := by subst hw; ring
     unfold dominationFormula
-    rw [if_neg (by omega), if_neg (by omega), if_neg h3, if_pos n3, e]
-    omega
+    by_cases h3 : h % 3 = 0
+    · have le : n ≤ h := by omega
+      rw [if_neg (by omega), if_pos ⟨h3, n3⟩, min_eq_right le, max_eq_left le, e]
+      omega
+    · rw [if_neg (by omega), if_neg (by omega), if_neg h3, if_pos n3, e]
+      omega
   · intro h n h3 n3 hh hn
     obtain ⟨v, hv⟩ : ∃ v, h = 3 * v + 1 := ⟨h / 3, by omega⟩
     obtain ⟨w, hw⟩ : ∃ w, n = 3 * w + 1 := ⟨n / 3, by omega⟩
@@ -194,15 +198,6 @@ lemma large_formula_add (hh : 4 ≤ h) (hn : 4 ≤ n) :
     have total : h * n = 9 * (v * w) + 3 * v + 3 * w + 1 := by subst hv hw; ring
     unfold dominationFormula
     rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_pos (by omega), e]
-    omega
-  · intro h n h3 n3 le hh hn
-    obtain ⟨v, hv⟩ : ∃ v, h = 3 * v := ⟨h / 3, by omega⟩
-    have value := formula_multiple hn hh hv (.inr le)
-    rw [formula_swap] at value
-    have e : h * (n + 1) = 3 * (n * v) + 3 * v := by subst hv; ring
-    have total : h * n = 3 * (n * v) := by subst hv; ring
-    unfold dominationFormula
-    rw [if_neg (by omega), if_pos (by omega), min_eq_left le, max_eq_right le, e]
     omega
 
 /-- The formula for the liberties and the one for the smallest connected dominating set add up to the

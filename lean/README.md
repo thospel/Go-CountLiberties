@@ -52,15 +52,16 @@ The first command downloads a compiled Mathlib, which needs about 7.5 GB of disk
 | lemma 5 | [Corners.lean](Liberties/Corners.lean): `square_2x2`, `rectangle_2x3`, `rectangle_3x2`, `square_3x3` |
 | starts with `t` triples | [Corners.lean](Liberties/Corners.lean): `StartsWithTriples`, `triples_le` |
 | lemma 6 | [Corners.lean](Liberties/Corners.lean): `three_rows` |
+| regular column | [Corners.lean](Liberties/Corners.lean): `Regular` |
 | lemma 7 | [Corners.lean](Liberties/Corners.lean): `strip` |
 | lemma 8 | [Corners.lean](Liberties/Corners.lean): `two_rows` |
 | no side a multiple of 3, `n` 2 more than a multiple of 3 | [LowestStones.lean](Liberties/LowestStones.lean): `stones_two_more` |
-| only `n` a multiple of 3 | [LowestStones.lean](Liberties/LowestStones.lean): `push`, `stones_one_multiple` |
+| lemma 9 | [LowestStones.lean](Liberties/LowestStones.lean): `touched_pair_in_row`, `touched_pair_in_column`, `count_of_touched_pair` |
+| `n` a multiple of 3, no regular column | [LowestStones.lean](Liberties/LowestStones.lean): `all_but_one_column`, `stones_multiple` |
+| `n` a multiple of 3, some regular column | [LowestStones.lean](Liberties/LowestStones.lean): `all_but_one_row`, `stones_multiple` |
 | both sides 1 more than a multiple of 3 | [LowestStones.lean](Liberties/LowestStones.lean): `both_one_more`, `stones_both_one_more` |
-| no complete row of corners inside the board is untouched | [LowestStones.lean](Liberties/LowestStones.lean): `row_not_untouched` |
-| both sides a multiple of 3 | [LowestStones.lean](Liberties/LowestStones.lean): `Regular`, `both_multiple`, `stones_both_multiple` |
 | the combs | [Combs.lean](Liberties/Combs.lean): `comb_multiple`, `comb_two_more`, `comb_both_one_more` |
-| lemma 9 | [SmallBoards.lean](Liberties/SmallBoards.lean): `IsGroup.inColumn_inside`, `Covers.first`, `Covers.last` |
+| lemma 10 | [SmallBoards.lean](Liberties/SmallBoards.lean): `IsGroup.inColumn_inside`, `Covers.first`, `Covers.last` |
 | boards with a side of 1, 2 or 3 | [SmallBoards.lean](Liberties/SmallBoards.lean): `small_le_formula`, `small_exists` |
 | the theorem | [Theorem.lean](Liberties/Theorem.lean): `highest_number_of_liberties` |
 | the theorem in graph theory | [GraphTheory.lean](Liberties/GraphTheory.lean): `highest_liberties_iff_smallest_dominating`, `connected_domination_number` |

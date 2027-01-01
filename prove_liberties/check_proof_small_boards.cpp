@@ -38,8 +38,6 @@ class Board {
     bool is_one_group() const;
 
     Board quarter_turn() const;
-    // Pushes this column and the next one together
-    Board push_together(int column) const;
 
   private:
     int index(int row, int column) const { return (row - 1) * width_ + column - 1; }
@@ -90,17 +88,6 @@ Board Board::quarter_turn() const {
     for (int row = 1; row <= height_; ++row)
         for (int column = 1; column <= width_; ++column) turned.set(column, height_ + 1 - row, stone(row, column));
     return turned;
-}
-
-Board Board::push_together(int column) const {
-    Board pushed(height_, width_ - 1);
-    for (int row = 1; row <= height_; ++row)
-        for (int new_column = 1; new_column < width_; ++new_column) {
-            bool const from_left = new_column <= column && stone(row, new_column);
-            bool const from_right = new_column >= column && stone(row, new_column + 1);
-            pushed.set(row, new_column, from_left || from_right);
-        }
-    return pushed;
 }
 
 // The corners of the points. Rows and columns of corners are numbered from 0
@@ -200,19 +187,14 @@ static char const* find_mistake_in_rows(Corners const& corners) {
         }
     }
 
-    if (columns % 3 == 1)
-        for (int row = 0; row + 3 <= rows; ++row) {
-            bool regular = true;
-            for (int column = 0; column < columns; ++column)
-                regular = regular && untouched(row + 1, column) == (column % 3 == 0);
-            if (corners.count_untouched(row, 0, 3, columns) > columns + (regular ? 2 : 0)) return "three rows on a board with both sides a multiple of 3";
-        }
-
     // The strips of lemma 7, but with rows instead of columns
-    if (columns % 3 != 1)
-        for (int row = 0; row + 3 <= rows; ++row)
-            if (corners.count_untouched(row, 0, 3, columns) > columns + corners.count_blocks(row + 1, 0, 1, columns))
-                return "lemma 7";
+    for (int row = 0; row + 3 <= rows; ++row) {
+        bool regular = columns % 3 == 1;
+        for (int column = 0; column < columns; ++column)
+            regular = regular && untouched(row + 1, column) == (column % 3 == 0);
+        int const limit = columns + corners.count_blocks(row + 1, 0, 1, columns);
+        if (!regular && corners.count_untouched(row, 0, 3, columns) > limit) return "lemma 7";
+    }
 
     for (int row = 0; row < rows; ++row)
         for (int triples = 0; triples <= corners.triples(row) && 3 * triples + 2 <= columns; ++triples)
@@ -221,12 +203,12 @@ static char const* find_mistake_in_rows(Corners const& corners) {
     return nullptr;
 }
 
-// The highest value that part 5 gives for U - B. If only one side is a multiple of 3 that part uses no such value
+// The highest value that part 5 gives for U - B
 static int highest_untouched(int height, int width) {
     int const nr_corners = (height + 1) * (width + 1);
-    int const v = std::min(height, width) / 3, w = std::max(height, width) / 3;
-    if (height % 3 == 0 && width % 3 == 0) return 3 * v * w + v + 3 * w;
-    if (height % 3 == 0 || width % 3 == 0) return nr_corners;
+    // Choose the width like in part 5
+    if (width % 3 != 0 || (height % 3 == 0 && height < width)) std::swap(height, width);
+    if (width % 3 == 0) return (height + 1) * width / 3 + height - 1;
     if (height % 3 == 1 && width % 3 == 1) return (nr_corners + 2) / 3;
     return nr_corners / 3;
 }
@@ -238,18 +220,6 @@ static int lowest_stones(int height, int width) {
     if (height % 3 == 0) return (width + 1) * height / 3;
     if (height % 3 == 1 && width % 3 == 1) return (nr_corners - 4) / 3;
     return nr_corners / 3 - 1;
-}
-
-static char const* find_mistake_in_pushing(Board const& board) {
-    for (int column = 1; column < board.width(); ++column) {
-        bool is_connected = false;
-        for (int row = 1; row <= board.height(); ++row)
-            is_connected = is_connected || (board.stone(row, column) && board.stone(row, column + 1));
-        if (!is_connected) continue;
-        Board const pushed = board.push_together(column);
-        if (!pushed.is_one_group() || !pushed.covers() || pushed.count_stones() >= board.count_stones()) return "pushing two columns together";
-    }
-    return nullptr;
 }
 
 // Part 7. The board has 1, 2 or 3 rows and at least as many columns
@@ -269,9 +239,9 @@ static char const* find_mistake_few_rows(Board const& board) {
     for (int row = 1; row <= height; ++row)
         for (int column = 1; column <= width; ++column) in_column[column] += board.stone(row, column);
     for (int column = 2; column < width; ++column)
-        if (!in_column[column]) return "lemma 9, rule 1";
+        if (!in_column[column]) return "lemma 10, rule 1";
     if (width >= 2 && ((!in_column[1] && in_column[2] != height) || (!in_column[width] && in_column[width - 1] != height)))
-        return "lemma 9, rule 2";
+        return "lemma 10, rule 2";
     return nullptr;
 }
 
@@ -294,13 +264,11 @@ static char const* find_mistake(Board const& board) {
     }
     if (is_one_group && covers) {
         for (int row = 1; row < height; ++row)
-            if (corners.count_untouched(row, 0, 1, width + 1) == width + 1) return "no complete row is untouched";
+            if (corners.count_untouched(row, 0, 1, width + 1) > width - 1) return "lemma 9 for rows";
         for (int column = 1; column < width; ++column)
-            if (corners.count_untouched(0, column, height + 1, 1) == height + 1) return "no complete column is untouched";
-        int const untouched = height % 3 == 0 && width % 3 == 0 ? nr_untouched : nr_untouched - nr_blocks;
-        if (untouched > highest_untouched(height, width)) return "part 5";
+            if (corners.count_untouched(0, column, height + 1, 1) > height - 1) return "lemma 9 for columns";
+        if (nr_untouched - nr_blocks > highest_untouched(height, width)) return "part 5";
         if (nr_stones < lowest_stones(height, width)) return "lowest number of stones";
-        return find_mistake_in_pushing(board);
     }
     return nullptr;
 }
