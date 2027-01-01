@@ -43,7 +43,7 @@ Give the program one or more board heights:
     ./prove_liberties --count 19
     ./prove_liberties --count 1 2 3 4 5 6 7 8 9 10
 
-For each width this finds the highest number of liberties and the number of groups that have as many. It supports heights from 1 to 24, but every next height needs about 2.5 times more memory: 1.7 GB for height 19 and 4.4 GB for height 20.
+For each width this finds the highest number of liberties and the number of groups that have as many. It supports heights from 1 to 24, but every next height needs about 2.4 times more memory: 0.8 GB for height 20 and 10 GB for height 23.
 
 To also see a group with the highest number of liberties, on the square board or on a board of another width:
 
@@ -406,7 +406,7 @@ Consider m x n boards with `m ≤ n`. We then have as cases:
 
     If all sides are larger than 3, any side is `2 (mod 3)` and the other side isn't a multiple of 3 then put a connecting bar along the `2 (mod 3)` side and have tines at distance 3 except for once at distance 2.
 
-Running the program also **proves** these formulas for `m ≤ 24` and `m ≤ n`, since the program **proves** its result for a given board height for **all** widths. Up to height 20 `--count` does that without assuming that the formulas are right. Heights 21 to 24 need much memory with `--count`. For these the program without `--count` proves that no group has more liberties than the formulas, for every width from the height up.
+Running the program also **proves** these formulas for `m ≤ 24` and `m ≤ n`, since the program **proves** its result for a given board height for **all** widths. Up to height 23 `--count` does that without assuming that the formulas are right. Height 24 needs much memory with `--count`. For that height the program without `--count` proves that no group has more liberties than the formulas, for every width from the height up.
 
 ## Hypothesis
 

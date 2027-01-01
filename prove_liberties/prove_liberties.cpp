@@ -884,11 +884,11 @@ static int count_groups(CountOptions const& options, char** first_height, char**
             fprintf(stderr, "Height '%s' is not a number from 1 to %d\n", *argument, int{ChainColumn::MOST_ROWS});
             return 2;
         }
-        // Measured: 4.3 GB at height 20 and 2.5 times more for every next one
-        double needed = 4.3e9;
-        for (int h = 20; h < height; ++h) needed *= 2.5;
+        // Measured: 4.5 GB at height 22 and 2.4 times more for the next one
+        double needed = 4.5e9;
+        for (int h = 22; h < height; ++h) needed *= 2.4;
         double const available = static_cast<double>(sysconf(_SC_PHYS_PAGES)) * sysconf(_SC_PAGE_SIZE);
-        if (height >= 20 && needed > available)
+        if (height >= 22 && needed > available)
             fprintf(stderr, "WARNING: Height %ld probably needs about %.0f GB, this computer has %.0f GB\n",
                     height, needed / 1e9, available / 1e9);
         is_formula_right &= GroupCounter(height, options).run();

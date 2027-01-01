@@ -1,8 +1,10 @@
 // Tests the search for the groups with the most liberties: on small boards against
-// trying every group, and on larger ones by calculating the same number in several ways
+// trying every group, and on larger ones by calculating the same number in several ways.
+// Also compares the limits with a simple calculation
 
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <random>
 #include <string>
@@ -86,6 +88,146 @@ static void test_against_every_group() {
                 check(is_equal(best[width - 1], try_every_group(height, width, must_cover)),
                       board_name(height, width, must_cover) + " differs from trying every group");
         }
+}
+
+// Calculates the limits of WasteLimits in the most simple way, for every front after every
+// point of a board column
+class SimpleLimits {
+  public:
+    typedef std::vector<FrontPoint> Front;
+
+    // highest_waste(width) is for a board that ends there, or -INFINITE if it can't
+    SimpleLimits(int height, int last_width, bool must_cover, std::function<int(int)> const& highest_waste) :
+        height_{height}, must_cover_{must_cover}
+    {
+        for (int number = 0; number < 2 * pow3(height); ++number) before_column_.push_back(-INFINITE);
+        for (int width = last_width; width > 0; --width) {
+            // After the last point: the board ends or continues
+            std::vector<int> limits(before_column_);
+            for (size_t i = 0; i < limits.size(); ++i) {
+                int waste = 0;
+                for (FrontPoint point: front(i))
+                    waste += point == FrontPoint::STONE ? 1 : point == FrontPoint::LIBERTY ? 0 : must_cover ? INFINITE : 2;
+                limits[i] = std::max(limits[i], highest_waste(width) - waste);
+            }
+            std::vector<std::vector<int>> column(height);
+            for (int row = height - 1; row >= 0; --row) {
+                column[row] = limits;
+                for (size_t i = 0; i < limits.size(); ++i) limits[i] = before_point(row, front(i), i % 2, column[row]);
+            }
+            before_column_ = limits;
+            columns_.insert(columns_.begin(), column);
+        }
+    }
+    // After the point in this row of this board column
+    int limit(int board_column, int row, Front const& front, bool is_joined) const {
+        return columns_[board_column][row][number(front, is_joined)];
+    }
+    std::vector<Front> possible_fronts(int newest_row) const {
+        std::vector<Front> fronts;
+        for (int i = 0; i < pow3(height_); ++i) {
+            Front const points = front(2 * i);
+            bool is_possible = true;
+            for (int row = 1; row < height_; ++row)
+                if (row != newest_row + 1 && is_open_next_to_stone(points[row - 1], points[row])) is_possible = false;
+            if (is_possible) fronts.push_back(points);
+        }
+        return fronts;
+    }
+
+  private:
+    static int pow3(int exponent) { return exponent ? 3 * pow3(exponent - 1) : 1; }
+    static int number(Front const& front, bool is_joined) {
+        int number = 0;
+        for (FrontPoint point: front) number = 3 * number + static_cast<int>(point);
+        return 2 * number + is_joined;
+    }
+    Front front(int number) const {
+        Front front(height_);
+        number /= 2;
+        for (int row = height_ - 1; row >= 0; --row, number /= 3) front[row] = static_cast<FrontPoint>(number % 3);
+        return front;
+    }
+    int before_point(int row, Front const& front, bool is_joined, std::vector<int> const& after) const {
+        bool const left_stone = front[row] == FrontPoint::STONE, above_stone = row > 0 && front[row - 1] == FrontPoint::STONE;
+        int best = -INFINITE;
+        if (!(must_cover_ && front[row] == FrontPoint::OPEN)) {
+            Front with_empty(front);
+            with_empty[row] = left_stone || above_stone ? FrontPoint::LIBERTY : FrontPoint::OPEN;
+            int const waste = (left_stone && above_stone) + 2 * (front[row] == FrontPoint::OPEN);
+            best = after[number(with_empty, false)] - waste;
+        }
+        Front with_stone(front);
+        with_stone[row] = FrontPoint::STONE;
+        int waste = (row == 0) + (row == height_ - 1) + (front[row] == FrontPoint::LIBERTY);
+        if (row > 0) {
+            waste += front[row - 1] == FrontPoint::LIBERTY;
+            if (front[row - 1] == FrontPoint::OPEN) with_stone[row - 1] = FrontPoint::LIBERTY;
+        }
+        if (left_stone && above_stone) waste += is_joined ? 2 : -1;
+        else if (!left_stone && !above_stone) ++waste;
+        bool const joins = left_stone && row + 1 < height_ && front[row + 1] == FrontPoint::STONE;
+        return std::max(best, after[number(with_stone, joins)] - waste);
+    }
+
+    int const height_;
+    bool const must_cover_;
+    // Index is the board column, then the row of the newest point
+    std::vector<std::vector<std::vector<int>>> columns_;
+    std::vector<int> before_column_;
+};
+
+// Compares all limits of these board columns
+static bool has_limits(WasteLimits const& limits, SimpleLimits const& simple_limits, int height, int nr_board_columns) {
+    bool is_right = true;
+    // All impossible limits are equal
+    auto is_same = [](int a, int b) { return a == b || (a < -INFINITE / 2 && b < -INFINITE / 2); };
+    for (int x = 0; x < nr_board_columns; ++x)
+        for (int i = 0; i < limits.nr_stretches(); ++i) {
+            WasteLimits::Stretch const& stretch = limits.stretch(i);
+            std::vector<int8_t> calculated(stretch.size() * WasteLimits::NR_LANES);
+            for (int nr_known = 1; nr_known <= stretch.nr_rows(); ++nr_known) {
+                int const row = stretch.first_row() + nr_known - 1;
+                // For fronts with the same surroundings the limits are calculated only once
+                std::map<size_t, std::vector<SimpleLimits::Front>> by_surroundings;
+                for (auto const& front: simple_limits.possible_fronts(row))
+                    by_surroundings[limits.surroundings(i, [&](int j) { return front[j]; }).normal_place].push_back(front);
+                for (auto const& entry: by_surroundings) {
+                    auto const surroundings = limits.surroundings(i, [&](int j) { return entry.second[0][j]; });
+                    limits.calculate(x, i, std::vector<WasteLimits::Surroundings>(WasteLimits::NR_LANES, surroundings), calculated.data());
+                    for (auto const& front: entry.second)
+                        for (bool is_joined: {false, true}) {
+                            if (is_joined && !(row + 1 < height && front[row] == FrontPoint::STONE && front[row + 1] == FrontPoint::STONE)) continue;
+                            TablePlaces const& places = is_joined ? stretch.joined(nr_known) : stretch.normal(nr_known);
+                            size_t place = places.start();
+                            for (int j = stretch.first_window_row(); j < stretch.end_row(); ++j)
+                                place += places.term(j - stretch.first_window_row(), front[j]);
+                            int const limit = WasteLimits::real_limit(calculated[place * WasteLimits::NR_LANES + row % WasteLimits::NR_LANES],
+                                                                      limits.reference_waste(x));
+                            is_right &= is_same(limit, simple_limits.limit(x, row, front, is_joined));
+                        }
+                }
+            }
+        }
+    return is_right;
+}
+
+static void test_limits() {
+    for (bool must_cover: {false, true})
+        for (int height = 2; height <= 6; ++height)
+            for (int most_rows = 1; most_rows <= height; ++most_rows) {
+                std::string const name = "The limits for height " + std::to_string(height) + (must_cover ? " covered" : "") +
+                    " with stretches of " + std::to_string(most_rows) + " rows";
+                WasteLimits const narrow(height, 1, LAST_NARROW_WIDTH, 0, must_cover, most_rows);
+                SimpleLimits const simple_narrow(height, LAST_NARROW_WIDTH, must_cover, [&](int width) {
+                    return waste_of_liberties(height, width, formula_liberties(height, width));
+                });
+                check(has_limits(narrow, simple_narrow, height, LAST_NARROW_WIDTH), name + " are wrong for narrow boards");
+                WasteLimits const wide(height, LAST_NARROW_WIDTH + 1, WasteLimits::EVERY_WIDTH, 0, must_cover, most_rows);
+                // Wide enough to have the same limits at the left as every wider board
+                SimpleLimits const simple_wide(height, 24, must_cover, [&](int width) { return wide.reference_waste(width); });
+                check(has_limits(wide, simple_wide, height, 6), name + " are wrong");
+            }
 }
 
 static void test_larger_boards() {
@@ -202,6 +344,7 @@ static void test_random_groups_on_larger_boards() {
 }
 
 int main() {
+    test_limits();
     test_against_every_group();
     test_larger_boards();
     test_higher_limits_on_a_large_board();
