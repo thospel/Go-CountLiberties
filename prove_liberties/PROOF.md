@@ -108,11 +108,10 @@ A group of `S` stones that covers the board has `hn - S` liberties. So the theor
 | board | lowest number of stones |
 |---|---|
 | no side a multiple of 3, `n` is 2 more than a multiple of 3 | `(h+1)(n+1)/3 - 1` |
-| only `n` is a multiple of 3 | `(h+1)n/3` |
+| `n` is a multiple of 3, and if `h` is one too, `n <= h` | `(h+1)n/3` |
 | both sides 1 more than a multiple of 3 | `((h+1)(n+1) - 4)/3` |
-| both sides a multiple of 3, `h <= n` | `h(n+1)/3` |
 
-Subtracting these from `hn` gives the formulas of the theorem. After a quarter turn if needed, every board is in one of the rows of this table.
+Subtracting these from `hn` gives the formulas of the theorem. After a quarter turn if needed, every board is in one of the rows of this table. If both sides are a multiple of 3, that turn makes `n` the smaller side here, while in the theorem it is `h`.
 
 **In parts 2 to 5 the stones are always one group that covers the board.**
 
@@ -210,9 +209,9 @@ These have the highest number:
 
 *3x3:* If every row has at most 1 there are at most 3. Otherwise some row has at least 2, and the rows next to it have none. If that is the middle row there are at most 3. If it is the top row, the middle row is fully touched. A corner in the bottom row that is below an untouched one of the top row must then be touched too, otherwise that column has `o + o`. So each of the 3 columns has at most 1 untouched corner. The bottom row goes in the same way. ∎
 
-So squares of 3x3 corners give the "1 of every 3". The work that is left is for sides with 1 or 2 corners more than a multiple of 3.
+So squares of 3x3 corners give the "1 of every 3". The work that is left is for the corners that don't fit in such squares.
 
-## 4. When the length is 2 more than a multiple of 3
+## 4. Three rows or columns next to each other
 
 The 3x3 squares don't fit when a row has 2 corners more than a multiple of 3. A 3x2 rectangle takes care of those 2, but it can have 3 untouched corners instead of the 2 that belong to "1 of every 3". This part shows that such a surplus is only possible if the stones have a block or if the rows begin in one special way.
 
@@ -258,13 +257,27 @@ Column 1 can't be the full one of columns 0 and 1, since column 0 would be a ser
 
 The 2 points at the left of this picture touch untouched corners, so they are empty. They must have a stone next to them. Their neighbours at the left, above and below also touch untouched corners, so that stone is at their right. In the same way the 2 points at the right have a stone at their left. These 4 stones are a block with its centre in the middle row, since each of them is next to one of the empty points. So the total is at most `3t+2` plus the number of blocks. ∎
 
-**Lemma 7.** If `h` is not a multiple of 3, a strip of 3 columns of corners over the full height has at most `h+1` untouched corners, plus the number of blocks with their centre in its middle column.
+The next lemma is about a *strip*: 3 columns of corners next to each other, over the full height of the board. In almost every strip at most 1 of every 3 corners is untouched, if we don't count the extra one that a block allows. There is one exception. If `h` is a multiple of 3, call a column of corners *regular* if exactly the corners in rows 0, 3, 6, ..., `h` are untouched.
 
-*Proof.* If `h+1` is a multiple of 3 the strip is a pile of 3x3 squares, each with at most 3.
+**Lemma 7.** A strip has at most `h+1` untouched corners, plus the number of blocks with their centre in its middle column, unless its middle column is regular.
 
-Otherwise `h+1` is `3v+2`. After a quarter turn of the board the strip is 3 rows of `3v+2` corners. That is all of what lemma 6 looks at if `t` is `v`, and the exception in that lemma does not happen, because no row of `3v+2` corners starts with `v+1` triples. ∎
+*Proof.* There are 3 sorts of heights.
 
-These are the strips of a group on a 4x5 board and of one on a 4x8 board, drawn a bit apart. Each strip has 5 untouched corners:
+*`h+1` is a multiple of 3.* Then the strip is a pile of 3x3 squares, each with at most 3.
+
+*`h+1` is 2 more than a multiple of 3*, so it is `3v+2`. After a quarter turn of the board the strip is 3 rows of `3v+2` corners. That is all of what lemma 6 looks at if `t` is `v`, and the exception in that lemma does not happen, because no row of `3v+2` corners starts with `v+1` triples.
+
+*`h+1` is 1 more than a multiple of 3*, so it is `3v+1`. Take the 3 corners in row `3i` of the strip apart, for some `i` from 0 to `v`. The rest is `v` squares of 3x3, with at most `3v` untouched corners. So if the strip has more than `3v+1`, at least 2 of the 3 corners in row `3i` are untouched, and that is true for every `i`. These 2 are not `o + o`, so one of them is in the middle column and has the other one next to it. The corners directly above and below the middle one are diagonal neighbours of that other one, so they are touched. So in the middle column exactly rows 0, 3, ..., `3v` are untouched: it is regular. ∎
+
+    o o +
+    + + +
+    + + +
+    + o o       a regular column in the middle
+    + + +
+    + + +
+    o o +
+
+Here are the strips of a group on a 4x5 board and of one on a 4x8 board, drawn a bit apart. Each strip has the highest number, 5 untouched corners:
 
     o + +   + + o        o + +   o o o   + + o
     o + +   + + o        o + +   + + +   + + o
@@ -294,27 +307,70 @@ This has `o + o` in its first column, which is impossible. ∎
 
 ### No side is a multiple of 3, and `n` is 2 more than a multiple of 3
 
-There are `n+1` columns of corners, which is a multiple of 3. Split them in strips of 3 columns and use lemma 7 for each strip. No block is counted twice, since each has only one centre.
+There are `n+1` columns of corners, which is a multiple of 3. Split them in strips of 3 columns and use lemma 7 for each strip. There are no regular columns, because `h` is not a multiple of 3. No block is counted twice, since each has only one centre.
 
 Together `U - B <= (h+1)(n+1)/3`. Lemma 2 gives `2S >= 2(h+1)(n+1)/3 - 2`, so `S >= (h+1)(n+1)/3 - 1`. ∎
 
-### Only `n` is a multiple of 3
+### `n` is a multiple of 3, and if `h` is one too, `n <= h`
 
-The board with one column less has width `n-1`, which is 2 more than a multiple of 3 and at least 5. So we already know how many stones a group needs there.
+Now there are `n+1` columns of corners, 1 more than a multiple of 3. So we take 1 column apart and split the others in `n/3` strips. The separate column can't be completely untouched:
 
-There are stones in at least 2 columns, because a column of stones only reaches the columns next to it and `n` is at least 6. The stones are one group, so somewhere 2 stones are next to each other in columns `c` and `c+1`. Now push these 2 columns together: a point of the new column has a stone if at least one of the 2 points it comes from has one.
+**Lemma 9.** Every row and every column of corners inside the board has at least 2 touched corners. Here "inside" means: not the first or the last one.
 
-    . X . . X .        . X . X .
-    . X X X X .        . X X X .
-    . X . . X .   ->   . X . X .
-    . X . . X .        . X . X .
-        ^ ^                ^
+*Proof.* Suppose a row inside the board is completely untouched. Then the points directly above and directly below it are all empty, so the group is completely above it or completely below it. The next row of corners at the other side is then completely untouched too. But 2 complete rows of untouched corners next to each other have untouched diagonal neighbours, which is impossible by lemma 3. So some corner in the row is touched, and by lemma 3 never just 1. The same is true for columns. ∎
 
-- The stones are still one group, since stones that were next to each other still are, or have become the same stone.
-- The new group covers the smaller board. Take an empty point of it. If it is outside the new column, the stone that was next to it still is. If it is in the new column, both points it comes from were empty. The stone next to the left one was not the right one, so it was at the left, above or below, and it still is.
-- At least one stone is lost, since 2 stones next to each other became one.
+This is only true because the stones are one group. Here a complete row of untouched corners separates the stones:
 
-The smaller board has no side that is a multiple of 3, and its width is 2 more than a multiple of 3. So there are at least `(h+1)n/3 - 1` stones on it. So `S >= (h+1)n/3`. ∎
+    o o o o o o o        . . . . . .
+    + + + + + + +        X X X X X X
+    + + + + + + +        . . . . . .
+    o o o o o o o        . . . . . .
+    + + + + + + +        X X X X X X
+    + + + + + + +        . . . . . .
+    o o o o o o o
+
+We show that on every board of this sort
+
+    U - B <= (h+1)n/3 + h - 1
+
+There are `(h+1)(n+1)` corners, so lemma 2 then gives `2S >= 2(h+1)n/3`. So `S >= (h+1)n/3`.
+
+**No column of corners is regular.** This is always so if `h` is not a multiple of 3. Take column 3 apart. Then `n/3` strips are left: 1 at its left and the others at its right. This is a group of 10 stones on a 4x6 board:
+
+    . X . . . .        o + +   o   o o o
+    . X X X X X        o + +   +   + + +
+    . X . . X .        o + +   +   + + +
+    . X . . X .        o + +   o   + + o
+                       o + +   o   + + o
+
+                         5     3     5
+
+- By lemma 7 each strip has at most `h+1` untouched corners, plus the blocks with their centre in its middle column.
+- Column 3 is inside the board, since `n` is at least 6. By lemma 9 it has at most `h-1` untouched corners.
+
+Together that is the limit. In the example every part has its highest number, so the group has the lowest number of stones.
+
+**Some column of corners is regular.** Then `h` is a multiple of 3 too, so `h = 3v` and `n = 3w`, with `w <= v`. Then take another column apart: the regular one if its number is a multiple of 3, and otherwise the column next to it that has such a number. It can only be untouched in rows 0, 3, ..., `3v`, since all other corners next to a regular column are diagonal neighbours of an untouched one:
+
+    o   ?
+    +   +
+    +   +
+    o   ?       a regular column and the one next to it
+    +   +
+    +   +
+    o   ?
+
+Again `w` strips are left. Lemma 7 doesn't help for a strip with a regular middle column, so this time we only use 3x3 squares. For these we count row 3 separately:
+
+- Outside row 3 each strip consists of `v` squares of 3x3, so it has at most `3v` untouched corners there.
+- Outside row 3 the separate column has at most `v` untouched corners.
+- Row 3 is inside the board, so by lemma 9 it has at most `n-1` untouched corners.
+
+Together
+
+    U <= 3vw + v + 3w - 1
+
+The limit that we want is `(3v+1)w + 3v - 1 = 3vw + w + 3v - 1`. That is at least as high, since `w <= v`. So `U` is not above the limit, and `U - B` is not either, since `B` is never negative. ∎
 
 ### Both sides are 1 more than a multiple of 3
 
@@ -361,53 +417,6 @@ Again no block is counted twice. So
 
 The number `t` has dropped out. There are `9vw + 6v + 6w + 4` corners, so lemma 2 gives `2S >= 6vw + 4v + 4w`. So `S >= 3vw + 2v + 2w = ((h+1)(n+1) - 4)/3`. ∎
 
-### Both sides are a multiple of 3
-
-In this case `h = 3v` and `n = 3w`, with `v <= w`. Since the sides are at least 4, `v` and `w` are at least 2. There are `3v+1` rows and `3w+1` columns of corners. We show that
-
-    U <= 3vw + v + 3w
-
-There are `9vw + 3v + 3w + 1` corners, so lemma 2 then gives `2S >= 6vw + 2v - 1`. The left side is even and the right side is odd, so `2S >= 6vw + 2v`, and `S >= 3vw + v = h(n+1)/3`.
-
-The proof has to use that the stones are one group. Without that `U` can be 1 higher, for example with these stones on the 6x6 board:
-
-    o o o o o o o        . . . . . .        o + + o + + o        . X . . X .
-    + + + + + + +        X X X X X X        o + + o + + o        . X . . X .
-    + + + + + + +        . . . . . .        o + + o + + o        . X . . X .
-    o o o o o o o        . . . . . .        o + + o + + o        . X . . X .
-    + + + + + + +        X X X X X X        o + + o + + o        . X . . X .
-    + + + + + + +        . . . . . .        o + + o + + o        . X . . X .
-    o o o o o o o                           o + + o + + o
-
-In both examples a complete row or column of untouched corners separates the stones.
-
-**Inside the board no complete row of corners is untouched.** Here "inside" means that it is not the first or the last row of corners. Suppose there is such a row. Then the points directly above and directly below it are all empty, so the group is completely above it or completely below it. The next row of corners at the other side is then completely untouched too. But 2 complete rows of untouched corners next to each other have untouched diagonal neighbours, which is impossible by lemma 3. The same is true for columns.
-
-**Three rows.** Take 3 rows of corners below each other. For any `i` from 0 to `w` they consist of the 3 corners in column `3i` and `w` squares of 3x3. So they have at most `3w+3` untouched corners. If they have more than `3w+1`, then column `3i` has at least 2 untouched ones, and that is true for every `i`. These 2 are not `o + o`, so one of them is in the middle row and has the other one directly above or below it. The corners at the left and right of the middle one are diagonal neighbours of that other one, so they are touched. So in the middle row exactly columns 0, 3, ..., `3w` are untouched. Call such a row *regular*:
-
-    o + + o + + o + + o
-
-Now take one row of corners apart whose number is a multiple of 3. The other rows are then `v` times 3 rows.
-
-*There is no regular row.* Then each of the `v` times 3 rows has at most `3w+1` untouched corners. Take row 3 apart. It is inside the board, so it is not completely untouched and has at most `3w` untouched corners. Together that is at most `v(3w+1) + 3w`, which is what we want.
-
-*There is a regular row.* If its number is a multiple of 3 take that row apart. Otherwise one of the rows next to it has such a number, and we take that one apart. The separate row can only be untouched in columns 0, 3, ..., `3w`, since all other corners next to a regular row are diagonal neighbours of an untouched one:
-
-    ? + + ? + + ? + + ?     a row next to it
-    o + + o + + o + + o     regular row
-
-Count column 3 separately:
-
-- Outside column 3 each of the `v` times 3 rows consists of `w` squares of 3x3, so it has at most `3w` untouched corners there.
-- Outside column 3 the separate row has at most `w` untouched corners.
-- Column 3 has `3v+1` corners. It is inside the board, so it is not completely untouched and has at most `3v` untouched corners.
-
-Together
-
-    U <= 3vw + w + 3v
-
-Since `v <= w` this is at most `3vw + v + 3w`. ∎
-
 So no group has more liberties than the theorem says.
 
 ## 6. A group that reaches the formula
@@ -446,7 +455,7 @@ Each is 1 group. The stones of the bar are next to each other. A tooth is a seri
 | `n = 3w+2` | `3w + (w+1)(h-2)` | `(2w+1)h - w = (2hn - h - n + 2)/3` |
 | `n = 3w+1`, `h = 3v+1` | `3w + w(3v-1) + 2(v-1)` | `6vw + v + w + 1 = (2hn - h - n + 3)/3` |
 
-These are the numbers of the formula. (If both sides are a multiple of 3, `n` is the smaller one here. In the table at the start that one is called `h`.) ∎
+These are the numbers of the formula. (If both sides are a multiple of 3, `n` is the smaller one here, and in the theorem that one is called `h`.) ∎
 
 ## 7. Boards with a side of 1, 2 or 3
 
@@ -476,7 +485,7 @@ These groups have that many liberties:
 
 What is left is to show that no group has more. By lemma 1 we only need to look at groups that cover the board. Such a group has `hn - S` liberties, so we look for the lowest number of stones `S`.
 
-**Lemma 9.** Take a group that covers a board of `h` rows and `n >= 2` columns.
+**Lemma 10.** Take a group that covers a board of `h` rows and `n >= 2` columns.
 
 1. Every column has a stone, except maybe the first and the last one.
 2. If the first column has no stone, the column next to it is full of stones. The same is true for the last column.
@@ -495,7 +504,7 @@ What is left is to show that no group has more. By lemma 1 we only need to look 
 
 *Proof of the theorem.*
 
-**1 row.** By lemma 9 all points have a stone except maybe the first and the last one. So there are at most 2 liberties. A board of 1 or 2 points has at most 0 or 1, because the group has at least 1 stone.
+**1 row.** By lemma 10 all points have a stone except maybe the first and the last one. So there are at most 2 liberties. A board of 1 or 2 points has at most 0 or 1, because the group has at least 1 stone.
 
 **2 or 3 rows.** We show that there are at least `n` stones, except on the `2x3` board.
 

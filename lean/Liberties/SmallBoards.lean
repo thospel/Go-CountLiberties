@@ -68,7 +68,7 @@ lemma IsGroup.same_side (G : IsGroup h n stones) {j : ℕ} (none : ∀ i, (i, j)
     have := not_in hp
     omega
 
-/-- Lemma 9, part 1: every column except the first and the last one has a stone. -/
+/-- Lemma 10, part 1: every column except the first and the last one has a stone. -/
 lemma IsGroup.inColumn_inside (G : IsGroup h n stones) (C : Covers h n stones) (hh : 1 ≤ h) {j : ℕ}
     (lo : 2 ≤ j) (hi : j < n) : 1 ≤ inColumn stones j := by
   by_contra empty
@@ -88,7 +88,7 @@ lemma IsGroup.inColumn_inside (G : IsGroup h n stones) (C : Covers h n stones) (
     simp only at next
     omega
 
-/-- Lemma 9, part 2: if the first column has no stone, the second one is full. -/
+/-- Lemma 10, part 2: if the first column has no stone, the second one is full. -/
 lemma Covers.first (C : Covers h n stones) (G : IsGroup h n stones) (hn : 1 ≤ n) :
     1 ≤ inColumn stones 1 ∨ h ≤ inColumn stones 2 := by
   refine or_iff_not_imp_left.2 fun empty => inColumn_full fun i lo hi => ?_
@@ -101,7 +101,7 @@ lemma Covers.first (C : Covers h n stones) (G : IsGroup h n stones) (hn : 1 ≤ 
   obtain ⟨rfl, rfl⟩ : a = i ∧ b = 2 := by omega
   exact hq
 
-/-- Lemma 9, part 2: if the last column has no stone, the one before it is full. -/
+/-- Lemma 10, part 2: if the last column has no stone, the one before it is full. -/
 lemma Covers.last (C : Covers h (n + 1) stones) (G : IsGroup h (n + 1) stones) :
     1 ≤ inColumn stones (n + 1) ∨ h ≤ inColumn stones n := by
   refine or_iff_not_imp_left.2 fun empty => inColumn_full fun i lo hi => ?_

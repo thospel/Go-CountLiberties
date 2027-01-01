@@ -219,7 +219,18 @@ lemma squares_in_rows (R : CornerRules rows columns u b) {i : ℕ} (hi : i + 2 <
     have := R.square_3x3 (i := i) (j := j + 3 * w) hi (by omega)
     omega
 
+/-- `3 * v` rows of 3 corners are `v` squares of 3x3. -/
+lemma squares_in_columns (R : CornerRules rows columns u b) {j : ℕ} (hj : j + 2 < columns) (v i : ℕ)
+    (hi : i + 3 * v ≤ rows) : count u i j (3 * v) 3 ≤ 3 * v := by
+  rw [← count_mirror]
+  exact R.mirror.squares_in_rows hj v i hi
+
 end CornerRules
+
+/-- Column `j` of the corners is regular: exactly rows 0, 3, 6, ... are untouched. PROOF.md only uses
+this word if the last row of corners is one of these. -/
+def Regular (u : ℕ → ℕ → ℕ) (rows j : ℕ) : Prop :=
+  ∀ i < rows, u i j = if i % 3 = 0 then 1 else 0
 
 /-- A row of corners starts with `t` triples if it begins with `t` times `o + +`, where the very
 last `+` may also be an `o`. -/
@@ -292,14 +303,16 @@ lemma three_rows (R : CornerRules rows columns u b) {i t : ℕ} (hi : i + 2 < ro
   simp only [Nat.add_zero] at *
   interval_cases r <;> simp_all
 
-/-- Lemma 7: a strip of 3 columns over the full height, if the number of rows of corners is not 1
-more than a multiple of 3. -/
+/-- Lemma 7: a strip of 3 columns over the full height. It needs that the middle column is not
+regular, which is only possible if the number of rows of corners is 1 more than a multiple of 3. -/
 lemma strip (R : CornerRules rows columns u b) {j : ℕ} (hj : j + 2 < columns)
-    (height : rows % 3 ≠ 1) : count u 0 j rows 3 ≤ rows + count b 0 (j + 1) rows 1 := by
-  obtain ⟨v, hv | hv⟩ : ∃ v, rows = 3 * v ∨ rows = 3 * v + 2 := ⟨rows / 3, by omega⟩
+    (not_regular : rows % 3 = 1 → ¬ Regular u rows (j + 1)) :
+    count u 0 j rows 3 ≤ rows + count b 0 (j + 1) rows 1 := by
+  obtain ⟨v, hv | hv | hv⟩ : ∃ v, rows = 3 * v ∨ rows = 3 * v + 2 ∨ rows = 3 * v + 1 :=
+    ⟨rows / 3, by omega⟩
   · -- A pile of 3x3 squares
-    have := R.mirror.squares_in_rows (i := j) hj v 0 (by omega)
-    rw [← hv, count_mirror u 0 j rows 3] at this
+    have := R.squares_in_columns hj v 0 (by omega)
+    rw [← hv] at this
     omega
   · -- Lemma 6, with rows and columns swapped
     have := R.mirror.three_rows (i := j) (t := v) hj hv.ge fun triples => by
@@ -307,6 +320,43 @@ lemma strip (R : CornerRules rows columns u b) {j : ℕ} (hj : j + 2 < columns)
       omega
     rw [← hv, count_mirror u 0 j rows 3, count_mirror b 0 (j + 1) rows 1] at this
     exact this
+  · by_contra! many
+    -- Take row `3 * i` apart: it has at least 2 untouched corners
+    have two (i : ℕ) (hi : i ≤ v) :
+        2 ≤ u (3 * i) j + u (3 * i) (j + 1) + u (3 * i) (j + 2) := by
+      have := R.squares_in_columns hj i 0 (by omega)
+      have := R.squares_in_columns hj (v - i) (3 * i + 1) (by omega)
+      have : count u 0 j rows 3 = count u 0 j (3 * i) 3 + count u (3 * i) j 1 3 +
+          count u (3 * i + 1) j (3 * (v - i)) 3 := by
+        rw [show rows = 3 * i + 1 + 3 * (v - i) by omega, count_add_rows, count_add_rows]
+        simp only [Nat.zero_add]
+      rw [count_1x3] at this
+      omega
+    -- So the middle one is untouched, and has an untouched corner next to it
+    have middle (i : ℕ) (hi : i ≤ v) : u (3 * i) (j + 1) = 1 ∧
+        (u (3 * i) j = 1 ∨ u (3 * i) (j + 2) = 1) := by
+      have := two i hi
+      have := R.le_one (3 * i) j
+      have := R.le_one (3 * i) (j + 1)
+      have := R.le_one (3 * i) (j + 2)
+      have := R.no_single_in_row (3 * i) j (by omega) hj
+      omega
+    refine not_regular (by omega) fun r hr => ?_
+    obtain ⟨i, rfl | rfl | rfl⟩ : ∃ i, r = 3 * i ∨ r = 3 * i + 1 ∨ r = 3 * i + 2 :=
+      ⟨r / 3, by omega⟩
+    · rw [if_pos (by omega)]; exact (middle i (by omega)).1
+    · rw [if_neg (by omega)]
+      have := (middle i (by omega)).2
+      have := R.diagonal_down (3 * i) j (by omega) (by omega)
+      have := R.diagonal_up (3 * i) (j + 1) (by omega) (by omega)
+      simp only [Nat.add_assoc, Nat.reduceAdd] at *
+      omega
+    · rw [if_neg (by omega)]
+      have := (middle (i + 1) (by omega)).2
+      have := R.diagonal_up (3 * i + 2) j (by omega) (by omega)
+      have := R.diagonal_down (3 * i + 2) (j + 1) (by omega) (by omega)
+      simp only [Nat.mul_add, Nat.add_assoc, Nat.reduceAdd, Nat.mul_one] at *
+      omega
 
 /-- Lemma 8. Row `y` starts with `t` triples, and rows `p` and `p + 1` are this row and one next to
 it, or the 2 rows directly above it. -/
