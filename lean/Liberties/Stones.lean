@@ -115,12 +115,10 @@ lemma IsGroup.play (G : IsGroup h n stones) {p : Point} (hp : p ∈ liberties h 
   · exact (old ha' hs).tail ⟨mem_insert_self _ _, next.symm⟩
   · exact old ha' hb'
 
-/-- Lemma 1: there is a group with at least as many liberties that covers the board. -/
-theorem exists_covering_group {stones : Finset Point} (G : IsGroup h n stones) :
-    ∃ covering, IsGroup h n covering ∧ Covers h n covering ∧
-      #(liberties h n stones) ≤ #(liberties h n covering) := by
-  by_cases covers : Covers h n stones
-  · exact ⟨stones, G, covers, le_rfl⟩
+/-- If a group does not cover the board, a stone can be played on one of its liberties without losing
+liberties. -/
+lemma IsGroup.exists_play (G : IsGroup h n stones) (covers : ¬ Covers h n stones) :
+    ∃ p ∈ liberties h n stones, #(liberties h n stones) ≤ #(liberties h n (insert p stones)) := by
   -- Some liberty `p` is next to an empty point `q` that is not a liberty
   obtain ⟨p, hp, q, hq, next⟩ : ∃ p ∈ liberties h n stones,
       ∃ q ∈ board h n \ (stones ∪ liberties h n stones), NextTo p q := by
@@ -139,28 +137,40 @@ theorem exists_covering_group {stones : Finset Point} (G : IsGroup h n stones) :
     rcases mem_union.1 this with hs | hl
     · exact absurd hs empty
     · exact (mem_filter.1 hl).2.2
-  have p_empty : p ∉ stones := (mem_filter.1 hp).2.1
   have hq' := mem_sdiff.1 hq
   have q_out : q ∉ stones ∧ q ∉ liberties h n stones := by simpa using hq'.2
   have q_ne_p : q ≠ p := fun e => q_out.2 (e ▸ hp)
   -- Playing on `p` loses the liberty `p` and gives the liberty `q`
-  have more : #(liberties h n stones) ≤ #(liberties h n (insert p stones)) := by
-    have : insert q ((liberties h n stones).erase p) ⊆ liberties h n (insert p stones) := by
-      intro a ha
-      rcases mem_insert.1 ha with rfl | ha
-      · exact mem_filter.2 ⟨hq'.1, by simp [q_out.1, q_ne_p], p, mem_insert_self _ _, next.symm⟩
-      · obtain ⟨ne, ha⟩ := mem_erase.1 ha
-        obtain ⟨on_board, empty, s, hs, near⟩ := mem_filter.1 ha
-        exact mem_filter.2 ⟨on_board, by simp [empty, ne], s, mem_insert_of_mem hs, near⟩
-    have := card_le_card this
-    rw [card_insert_of_notMem (fun H => q_out.2 (mem_of_mem_erase H)), card_erase_of_mem hp] at this
-    have := card_pos.2 ⟨p, hp⟩
-    omega
-  have fewer_empty : h * n - #(insert p stones) < h * n - #stones := by
-    have := card_le_card (G.play hp).on_board
-    rw [card_board, card_insert_of_notMem p_empty] at this
-    rw [card_insert_of_notMem p_empty]
-    omega
+  refine ⟨p, hp, ?_⟩
+  have : insert q ((liberties h n stones).erase p) ⊆ liberties h n (insert p stones) := by
+    intro a ha
+    rcases mem_insert.1 ha with rfl | ha
+    · exact mem_filter.2 ⟨hq'.1, by simp [q_out.1, q_ne_p], p, mem_insert_self _ _, next.symm⟩
+    · obtain ⟨ne, ha⟩ := mem_erase.1 ha
+      obtain ⟨on_board, empty, s, hs, near⟩ := mem_filter.1 ha
+      exact mem_filter.2 ⟨on_board, by simp [empty, ne], s, mem_insert_of_mem hs, near⟩
+  have := card_le_card this
+  rw [card_insert_of_notMem (fun H => q_out.2 (mem_of_mem_erase H)), card_erase_of_mem hp] at this
+  have := card_pos.2 ⟨p, hp⟩
+  omega
+
+/-- A group has fewer empty points after playing a stone on one of its liberties. -/
+lemma IsGroup.fewer_empty (G : IsGroup h n stones) {p : Point} (hp : p ∈ liberties h n stones) :
+    h * n - #(insert p stones) < h * n - #stones := by
+  have p_empty : p ∉ stones := (mem_filter.1 hp).2.1
+  have := card_le_card (G.play hp).on_board
+  rw [card_board, card_insert_of_notMem p_empty] at this
+  rw [card_insert_of_notMem p_empty]
+  omega
+
+/-- Lemma 1: there is a group with at least as many liberties that covers the board. -/
+theorem exists_covering_group {stones : Finset Point} (G : IsGroup h n stones) :
+    ∃ covering, IsGroup h n covering ∧ Covers h n covering ∧
+      #(liberties h n stones) ≤ #(liberties h n covering) := by
+  by_cases covers : Covers h n stones
+  · exact ⟨stones, G, covers, le_rfl⟩
+  obtain ⟨p, hp, more⟩ := G.exists_play covers
+  have := G.fewer_empty hp
   obtain ⟨covering, H, C, le⟩ := exists_covering_group (G.play hp)
   exact ⟨covering, H, C, more.trans le⟩
 termination_by h * n - #stones

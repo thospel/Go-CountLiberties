@@ -30,6 +30,27 @@ theorem connected_domination_number (h n : ℕ) (hh : 1 ≤ h) (hn : 1 ≤ n) :
 
 To trust these 2 theorems, also read the definitions at the start of GraphTheory.lean: `grid`, `IsDominating`, `IsConnectedDominating`, `smallDominationFormula` and `dominationFormula`.
 
+## The best groups on boards with a side that is a multiple of 3
+
+[NumberOfBestGroups.lean](Liberties/NumberOfBestGroups.lean) proves the theorem of [COUNT_PROOF.md](../prove_liberties/COUNT_PROOF.md): how many groups have the highest number of liberties if at least one side of the board is a multiple of 3.
+
+```lean
+theorem number_of_best_groups (h n : ℕ) (hh : 4 ≤ h) (hn : 4 ≤ n) (multiple : h % 3 = 0 ∨ n % 3 = 0) :
+    {stones | IsGroup h n stones ∧ #(liberties h n stones) = formula h n}.ncard =
+      numberOfBestGroups h n
+```
+
+The second theorem is about the groups that also cover the board, in the words of graph theory:
+
+```lean
+theorem number_of_smallest_dominating_sets (h n : ℕ) (hh : 4 ≤ h) (hn : 4 ≤ n)
+    (multiple : h % 3 = 0 ∨ n % 3 = 0) :
+    {D | IsConnectedDominating (grid h n) D ∧ #D = dominationFormula h n}.ncard =
+      numberOfSmallestDominatingSets h n
+```
+
+For a square board with a side of 9, 12, 15, ... the 2 numbers are 36 and 16. To trust these theorems, also read the definitions of `numberOfBestGroups` and `numberOfSmallestDominatingSets` at the start of that file. `Set.ncard` of Mathlib is the number of elements of a set.
+
 ## Build
 
 Install [elan](https://github.com/leanprover/elan), then run in this directory:
@@ -66,7 +87,26 @@ The first command downloads a compiled Mathlib, which needs about 7.5 GB of disk
 | the theorem | [Theorem.lean](Liberties/Theorem.lean): `highest_number_of_liberties` |
 | the theorem in graph theory | [GraphTheory.lean](Liberties/GraphTheory.lean): `highest_liberties_iff_smallest_dominating`, `connected_domination_number` |
 
-There are 2 differences in form:
+## From COUNT_PROOF.md to Lean
 
-- Where PROOF.md gives the board a quarter turn, Lean looks at it in a mirror along the diagonal ([Mirror.lean](Liberties/Mirror.lean)). That also swaps the sides.
-- The picture of the block in the proof of lemma 6 is part of `cornerRules`, because it is the only place in lemma 4 to 8 that needs the stones and not just the corners.
+| COUNT_PROOF.md | Lean |
+|---|---|
+| the combs with their extra stones | [BestCombs.lean](Liberties/BestCombs.lean): `bestComb`, and `IsChoice` for the row of the bar and both ends of it |
+| the combs are groups, cover the board and have enough liberties | [BestCombs.lean](Liberties/BestCombs.lean): `IsChoice.isGroup`, `IsChoice.covers`, `IsChoice.le_liberties` |
+| lemma 11 | [Bridges.lean](Liberties/Bridges.lean): `TwoTouched`, `IsGroup.twoTouched` |
+| lemma 12 | [Bridges.lean](Liberties/Bridges.lean): `IsBridge`, `IsGroup.exists_bridge` |
+| lemma 13 | [OnlyCombs.lean](Liberties/OnlyCombs.lean): `IsGroup.tooth_between` |
+| lemma 14 | [OnlyCombs.lean](Liberties/OnlyCombs.lean): `IsGroup.way_around`, `IsGroup.edge_columns` |
+| put the parts together | [OnlyCombs.lean](Liberties/OnlyCombs.lean): `IsGroup.eq_bestComb` |
+| only extra stones can be taken away | [BestGroups.lean](Liberties/BestGroups.lean): `IsChoice.take_away` |
+| no other best group at all | [BestGroups.lean](Liberties/BestGroups.lean): `IsBest.eq_bestComb` |
+| count the groups | [NumberOfBestGroups.lean](Liberties/NumberOfBestGroups.lean): `card_choices`, `bestComb_injOn`, `bestComb_ne_mirror`, `ncard_combs` |
+| the theorem | [NumberOfBestGroups.lean](Liberties/NumberOfBestGroups.lean): `number_of_best_groups`, `number_of_smallest_dominating_sets` |
+
+## Differences in form
+
+There are 3 differences in form between the texts and Lean:
+
+- Where the texts give the board a quarter turn, Lean looks at it in a mirror along the diagonal ([Mirror.lean](Liberties/Mirror.lean)). That also swaps the sides.
+- The picture of the block in the proof of lemma 6 of PROOF.md is part of `cornerRules`, because it is the only place in lemma 4 to 8 that needs the stones and not just the corners.
+- To find the lowest number of stones if `n` is a multiple of 3, PROOF.md counts column 3 or row 3 of the corners separately. COUNT_PROOF.md needs the same for columns and rows 6, 9, ... too. So Lean proves it at once for column or row `3 * m`.

@@ -102,7 +102,7 @@ theorem group_of_dominating {D : Finset (Fin h × Fin n)}
 /-- A group that covers the board is a connected dominating set of the grid. -/
 theorem dominating_of_group {stones : Finset Point} (G : IsGroup h n stones)
     (C : Covers h n stones) :
-    ∃ D : Finset (Fin h × Fin n), IsConnectedDominating (grid h n) D ∧ #D = #stones := by
+    ∃ D : Finset (Fin h × Fin n), IsConnectedDominating (grid h n) D ∧ D.map point = stones := by
   let D : Finset (Fin h × Fin n) := univ.filter fun v => point v ∈ stones
   have mem {v : Fin h × Fin n} : v ∈ D ↔ point v ∈ stones := by simp [D]
   have vertex {p : Point} (hp : p ∈ stones) : ∃ v ∈ D, point v = p := by
@@ -136,15 +136,13 @@ theorem dominating_of_group {stones : Finset Point} (G : IsGroup h n stones)
           adj_iff.2 step.2
         exact (ih u hu rfl).trans adj.reachable
     exact follow _ (G.connected _ hs _ (mem.1 hw)) w hw rfl
-  · have : D.map point = stones := by
-      ext p
-      rw [mem_map]
-      constructor
-      · rintro ⟨v, hv, rfl⟩
-        exact mem.1 hv
-      · intro hp
-        exact vertex hp
-    rw [← this, card_map]
+  · ext p
+    rw [mem_map]
+    constructor
+    · rintro ⟨v, hv, rfl⟩
+      exact mem.1 hv
+    · intro hp
+      exact vertex hp
 
 /-! ### The formula -/
 
@@ -235,9 +233,10 @@ theorem highest_liberties_iff_smallest_dominating (h n L k : ℕ) (sum : L + k =
       omega
     constructor
     · obtain ⟨covering, H, C, more⟩ := exists_covering_group G
-      obtain ⟨D, dominating, size⟩ := dominating_of_group H C
+      obtain ⟨D, dominating, rfl⟩ := dominating_of_group H C
       have := card_liberties H C
       have := lowest D dominating
+      rw [card_map] at *
       exact ⟨D, dominating, by omega⟩
     · rintro _ ⟨D, dominating, rfl⟩
       exact lowest D dominating
@@ -249,9 +248,10 @@ theorem highest_liberties_iff_smallest_dominating (h n L k : ℕ) (sum : L + k =
       exact ⟨_, G, by omega⟩
     · rintro _ ⟨stones, G, rfl⟩
       obtain ⟨covering, H, C, more⟩ := exists_covering_group G
-      obtain ⟨E, E_dominating, size⟩ := dominating_of_group H C
+      obtain ⟨E, E_dominating, rfl⟩ := dominating_of_group H C
       have := lowest ⟨E, E_dominating, rfl⟩
       have := card_liberties H C
+      rw [card_map] at *
       omega
 
 /-- **Theorem.** For all `h, n ≥ 1`, `dominationFormula h n` is the size of the smallest connected
