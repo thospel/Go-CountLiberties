@@ -186,20 +186,23 @@ These are the numbers for square boards:
 | 6x6 | 22 | 44 | 24 | 0.0 s | 4 MB |
 | 7x7 | 29 | 2,496 | 800 | 0.0 s | 4 MB |
 | 8x8 | 38 | 55,152 | 16,288 | 0.0 s | 4 MB |
-| 9x9 | 51 | 36 | 16 | 0.0 s | 4 MB |
+| 9x9 | 51 | 36 | 16 | 0.0 s | 5 MB |
 | 10x10 | 61 | 334,464 | 87,216 | 0.0 s | 5 MB |
-| 11x11 | 74 | 14,394,216 | 3,554,000 | 0.1 s | 6 MB |
-| 12x12 | 92 | 36 | 16 | 0.1 s | 7 MB |
-| 13x13 | 105 | 61,506,408 | 13,400,336 | 0.1 s | 11 MB |
-| 14x14 | 122 | 4,201,725,752 | 882,342,944 | 0.1 s | 22 MB |
-| 15x15 | 145 | 36 | 16 | 0.1 s | 49 MB |
-| 16x16 | 161 | 13,002,829,400 | 2,376,303,680 | 0.4 s | 114 MB |
-| 17x17 | 182 | 1,230,555,680,076 | 221,260,209,424 | 0.8 s | 275 MB |
-| 18x18 | 210 | 36 | 16 | 1.1 s | 733 MB |
-| 19x19 | 229 | 2,955,604,041,320 | 452,298,914,640 | 3.6 s | 1.7 GB |
-| 20x20 | 254 | 356,053,501,796,272 | 54,765,931,337,248 | 8.2 s | 4.3 GB |
+| 11x11 | 74 | 14,394,216 | 3,554,000 | 0.0 s | 6 MB |
+| 12x12 | 92 | 36 | 16 | 0.0 s | 6 MB |
+| 13x13 | 105 | 61,506,408 | 13,400,336 | 0.1 s | 9 MB |
+| 14x14 | 122 | 4,201,725,752 | 882,342,944 | 0.1 s | 12 MB |
+| 15x15 | 145 | 36 | 16 | 0.1 s | 22 MB |
+| 16x16 | 161 | 13,002,829,400 | 2,376,303,680 | 0.4 s | 33 MB |
+| 17x17 | 182 | 1,230,555,680,076 | 221,260,209,424 | 0.8 s | 71 MB |
+| 18x18 | 210 | 36 | 16 | 1.1 s | 187 MB |
+| 19x19 | 229 | 2,955,604,041,320 | 452,298,914,640 | 3.3 s | 333 MB |
+| 20x20 | 254 | 356,053,501,796,272 | 54,765,931,337,248 | 7.5 s | 770 MB |
+| 21x21 | 287 | 36 | 16 | 14.5 s | 2.5 GB |
+| 22x22 | 309 | 703,057,893,847,872 | 89,908,473,234,416 | 36 s | 4.2 GB |
+| 23x23 | 338 | 102,080,223,846,706,872 | 13,388,441,266,680,244 | 73 s | 10 GB |
 
-(4 cores of a 2.1 GHz Xeon. The time and memory are for `--count`, which also does all smaller widths and at least 1 larger one.) Almost all memory is for the [limits](#the-limits). It grows about 2.5 times for every next height.
+(4 cores of a 2.1 GHz Xeon. The time and memory are for `--count`, which also does all smaller widths and at least 1 larger one.) Almost all memory is for the [limits](#the-limits). It grows about 2.4 times for every next height.
 
 ## The search
 
@@ -213,7 +216,14 @@ The board is built point by point as in [section 3](#3-columns), and *waste* and
 
 Equal columns are merged and their numbers are added. So columns that only differ in waste are both kept, and none is dropped because another one is better. A column that has a chain without stones in the front is dropped, unless that chain is the complete group. After a complete board column, a column and its upside down version are counted together: these can be completed in equally many ways.
 
-Adding the points of a few rows does not change the stones of the front in the other rows, nor the open points below these rows. So two columns that differ there stay different until all these points are added. The program uses this to divide the work over the threads: columns that are the same there go to the same *portion*. One thread adds the points of up to 7 rows to all columns of a portion, and merges equal ones. It does not have to wait for other threads, because these can't have equal columns. Then the columns are divided again for the next rows.
+The rows are divided into *stretches* of at most 8 rows. Adding the points of a stretch hardly changes the front in the other rows: only an open point in the row above the stretch can become a liberty, if the point below it becomes a stone. The stretch and the row above it are the *window* of the stretch. The stones, liberties and open points of the front in the other rows are the *surroundings* of the window. For example, height 18 has 3 stretches of 6 rows. For the second one this is:
+
+    rows  0 to  4   surroundings
+    row   5         window: the row above the stretch
+    rows  6 to 11   window: the stretch
+    rows 12 to 17   surroundings
+
+Two columns with different surroundings stay different until all points of the stretch are added. The program uses this to divide the work over the threads: columns with the same surroundings go to the same *portion*. One thread adds all points of the stretch to the columns of a portion, and merges equal ones. It does not have to wait for other threads, because these can't have equal columns. Then the columns are divided again for the next stretch.
 
 At the right edge the waste is known. The groups with the lowest waste have the most liberties (lemma 1), and their number is the sum of the numbers of these columns.
 
@@ -234,15 +244,30 @@ At the end there is 1 chain, so `k + N - (J - L) = 1`. That is `L = J - N - (k-1
 
 So count a waste of 1 for each of the `N` stones, 2 for each of the `Q` stones, and `-1` for each other one of the `J` stones. The sum of these plus `k-1` is never more than the real waste of the loops, and it does not depend on which stones are connected.
 
-**The calculation.** What remains is the lowest waste that can be added to a front, where the waste for loops is counted in this way. It only depends on the stones and the open points of the front, and on whether the newest point is *joined* (section 3): then a stone below it completes a solid square. The program calculates this for every front before the search starts. It begins at the right edge and goes back one point at a time, and takes the best of a stone and an empty point every time. It does not look at the number of chains, so it also includes possibilities that are not one group. That only makes the limits higher, so no wanted group is dropped.
+**The calculation.** What remains is the lowest waste that can be added to a front, where the waste for loops is counted in this way. It only depends on the stones and the open points of the front, and on whether the newest point is *joined* (section 3): then a stone below it completes a solid square. The program calculates this for every front before the search starts, but it does not [store](#storing-few-limits) everything. It begins at the right edge and goes back one point at a time, and takes the best of a stone and an empty point every time. It does not look at the number of chains, so it also includes possibilities that are not one group. That only makes the limits higher, so no wanted group is dropped.
 
-**Every width.** The program does this for all widths together: after each board column the board can end or continue. Per 3 board columns the highest waste of a wanted group always rises by the same amount. (If the height is a multiple of 3 that is not true for smaller widths that are a multiple of 3. For these the program uses a waste that is too high, which only means that fewer columns are dropped.) Relative to that waste, the limits for a board column only depend on those for the next one. So as soon as they repeat after 3 board columns, they are known for every width. Widths 1, 2 and 3 have a different formula, so the program does a separate search for these.
+**Every width.** The program does this for all widths together: after each board column the board can end or continue. Per 3 board columns the highest waste of a wanted group always rises by the same amount. (If the height is a multiple of 3 that is not true for smaller widths that are a multiple of 3. For these the program uses a waste that is too high, which only means that fewer columns are dropped.) Relative to that waste, the limits for a board column only depend on those for the next one. So as soon as they repeat after 3 board columns, they are known for every width. It is enough to compare the limits before the first point of a board column, because all other ones follow from these. Widths 1, 2 and 3 have a different formula, so the program does a separate search for these.
 
 **The general rule.** The columns after the next board column only depend on the present ones and on the limits. So if the columns after some width are the same as 3 board columns earlier, with a waste that is higher by exactly the amount above, everything repeats from there. The program compares the complete lists of columns.
 
+### Storing few limits
+
+Height 20 has about 70 million limits after every point of a board column. The program only stores those after the last point of every stretch. During the search it calculates the other ones again, for only the surroundings that occur. Usually these are few. This gives exactly the limits that the calculation above gives:
+
+1. *One step.* Take a front where the next point is in some row, with "left" and "above" as in [section 3](#3-columns). Its limit is the highest of two numbers: the limit of the front with an empty point there minus the waste that this adds, and the same for a stone. Those two fronts only differ from the first one in the row of the new point and the row above it. The added waste depends on the row, the left point, the point above, and whether that one is joined. The new point is joined if it is a stone, and the left point and the point below the left one are stones.
+2. *The surroundings don't matter inside a stretch.* All points that step 1 uses are in the window, and so is everything that changes. There is one exception: for the last point of the stretch the point below the left one is in the surroundings. So for some surroundings, the limits after that last point decide all limits in the stretch, and the steps are the same for all surroundings.
+3. *The exception.* After the last point of a stretch there are two stored limits if the lowest point of the window and the one below it are stones: one for a joined point and one for a point that is not joined. At the start of the calculation the program puts a limit for every pattern of the window in two tables, of which the second one is for a stone with a stone at its left. If the point below the window is a stone, this is the stored limit for a joined point. If it is not, the new point can't be joined and it is the other stored limit.
+4. *From stretch to stretch.* The limits before the first point of a stretch are those after the last point of the stretch above it. The program stores them, and continues with that stretch. So by induction, from the right edge to the left and from the last stretch to the first, all stored limits are right. The search starts from the same stored limits and uses the same function for the steps, so its limits are right too.
+
+After the last point of the last stretch the board ends, or a next board column begins. The limit is the highest one of both. If the board ends, all open points add a waste of 2 and all stones 1, so this waste is a sum with one term for each row. If it does not end, the limit is the one before the first point of the next board column.
+
+Those limits before the first point of a board column are stored for the front upside down, because then they can have the same order as the limits after the other stretches: the limits that are needed together are next to each other. This is allowed because upside down fronts have the same limits. Turning all added points upside down too gives the same empty points, edges and liberties. What remains is the waste for the loops, `3Q - J + N`. Every added stone counts 1 in `N`, except that a stone at its left and one above it each make this 1 less, and if both are there that is corrected by 1 in `J`. So `N - J` is the number of added stones minus the number of connections they make with each other and with the front. That number and the number `Q` of solid squares are the same upside down.
+
+Many surroundings are calculated at the same time, with a limit for each of them in the same step. Modern processors have instructions that do this in about the time of one. The results don't depend on how many there are.
+
 ## Checks
 
-`test_group_search` compares the numbers with trying every group, on all boards up to 8x8 with at most 25 points. For height 1 it compares them with a formula. On larger boards it checks that the numbers stay the same if the board is turned, and also if the limits are higher, so that fewer columns are dropped. For heights 1 to 13 it checks that the general rule gives as many liberties as the formula, up to width 60. On some small boards it checks that choosing a random group many times finds every best group about equally often.
+`test_group_search` compares the numbers with trying every group, on all boards up to 8x8 with at most 25 points. For height 1 it compares them with a formula. For heights 2 to 6 it compares all limits with those of a simple calculation that stores everything, for stretches of every length. On larger boards it checks that the numbers stay the same if the board is turned, and also if the limits are higher, so that fewer columns are dropped. For heights 1 to 13 it checks that the general rule gives as many liberties as the formula, up to width 60. On some small boards it checks that choosing a random group many times finds every best group about equally often.
 
 # The proof
 

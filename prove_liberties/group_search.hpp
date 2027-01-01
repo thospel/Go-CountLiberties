@@ -13,6 +13,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <omp.h>
@@ -238,23 +239,25 @@ class GroupSearch {
     ChainColumn::Packed lowest_version(ChainColumn::Packed packed) const {
         return std::min(packed, ChainColumn(packed).upside_down(height_).pack());
     }
-    // Adding the points of some rows does not change the stones of the front in the other
-    // rows, nor the open points below these rows. So columns that differ there stay
-    // different until these points are added. That allows to divide the columns into
-    // portions, where equal results can only be found in the same portion. One thread adds
-    // all these points to the columns of a portion, without waiting for other threads.
-    // This is the number of the portion of a column for the rows from first_row up to, but
-    // not including, end_row
-    size_t portion_of(ChainColumn::Packed packed, int first_row, int end_row, size_t nr_portions) const;
+    // Adding the points of a stretch of rows (see WasteLimits::Stretch) does not change
+    // the surroundings of its window. So columns with different surroundings stay different
+    // until all these points are added. This is the same number for columns with the same
+    // surroundings, and only for these
+    ChainColumn::Packed surroundings_number(ChainColumn::Packed packed, WasteLimits::Stretch const& stretch) const;
+    // That allows to divide the columns into portions, where equal results can only be
+    // found in the same portion. One thread adds all these points to the columns of a
+    // portion, without waiting for other threads. This is the number of the portion of a
+    // column
+    size_t portion_of(ChainColumn::Packed packed, WasteLimits::Stretch const& stretch, size_t nr_portions) const;
     static size_t nr_portions_for(size_t nr_columns);
-    // Up to which row points are added to portions, from this row on
-    int end_row_for(int first_row, size_t nr_columns) const;
-    // Calls f(column) for each result of adding a point in this row that can still become
-    // a wanted group
+    // Adds the points of a stretch to the columns of a portion
+    class PortionWorker;
+    // Calls f(column) for each result of adding a point that can still become a wanted
+    // group. nr_known points of the stretch are already in this board column. "limits" is
+    // the lane for the surroundings of this column, see WasteLimits::calculate()
     template <class Function>
-    void add_point(ChainColumn const& column, int row, Function const& f) const;
-    template <class Function>
-    void add_point_in_last_row(ChainColumn const& column, Function const& f) const;
+    void add_point(ChainColumn const& column, WasteLimits::Stretch const& stretch, int nr_known, int8_t const* limits,
+                   Function const& f) const;
     // Equal columns are merged and their counts are added. See join_equal()
     static bool add_if_equal(CountedColumn& a, CountedColumn const& b) {
         if (a.column != b.column) return false;
@@ -281,70 +284,73 @@ class GroupSearch {
 };
 
 template <class Function>
-void GroupSearch::add_point(ChainColumn const& column, int row, Function const& f) const {
-    if (row == height_ - 1) return add_point_in_last_row(column, f);
+void GroupSearch::add_point(ChainColumn const& column, WasteLimits::Stretch const& stretch, int nr_known, int8_t const* limits,
+                            Function const& f) const {
     // Most results are dropped. So first look up the limits and calculate the waste, and
     // only make a new column if that is needed
-    PatternNumbers const& numbers = limits_.numbers();
-    size_t below = 0;
-    for (int i = height_ - 1; i > row; --i) below = numbers.add(height_ - i, column.point(i), below);
-    // The rows above the new point. A stone makes an open point above it a liberty
-    size_t known = 0, known_above_stone = 0;
-    if (row) {
-        for (int i = 0; i < row - 1; ++i) known = numbers.add(i + 1, column.point(i), known);
-        known_above_stone = numbers.add(row, column.is_open(row - 1) ? FrontPoint::LIBERTY : column.point(row - 1), known);
-        known = numbers.add(row, column.point(row - 1), known);
-    }
+    int const row = stretch.first_row() + nr_known, first_window_row = stretch.first_window_row();
     bool const left_stone = column.has_stone(row), above_stone = row > 0 && column.has_stone(row - 1);
+    // After the last point of the stretch the point below the one at the left is not in
+    // the window. There the limits for a joined point are right for these surroundings,
+    // also if the point is not joined
+    bool const is_joined = left_stone && (nr_known + 1 == stretch.nr_rows() || column.has_stone(row + 1));
+    TablePlaces const& for_empty = stretch.normal(nr_known + 1);
+    TablePlaces const& for_stone = is_joined ? stretch.joined(nr_known + 1) : for_empty;
+    // First the points that don't change
+    size_t place_of_empty = for_empty.start(), place_of_stone = for_stone.start();
+    for (int i = first_window_row; i < stretch.end_row(); ++i) {
+        if (i == row - 1 || i == row) continue;
+        place_of_empty += for_empty.term(i - first_window_row, column.point(i));
+        place_of_stone += for_stone.term(i - first_window_row, column.point(i));
+    }
+    if (row > 0) {
+        FrontPoint const above = column.point(row - 1);
+        place_of_empty += for_empty.term(row - 1 - first_window_row, above);
+        // A stone makes an open point above it a liberty
+        place_of_stone += for_stone.term(row - 1 - first_window_row, above == FrontPoint::OPEN ? FrontPoint::LIBERTY : above);
+    }
+    FrontPoint const empty_point = left_stone || above_stone ? FrontPoint::LIBERTY : FrontPoint::OPEN;
+    place_of_empty += for_empty.term(row - first_window_row, empty_point);
+    place_of_stone += for_stone.term(row - first_window_row, FrontPoint::STONE);
+    int const reference_waste = limits_.reference_waste(width_);
+    auto limit = [&](size_t place) {
+        return WasteLimits::real_limit(limits[place * WasteLimits::NR_LANES], reference_waste);
+    };
     // What is compared with the limits
     int const waste_and_chains = column.waste() + column.nr_chains(height_) - 1;
 
     // An empty point does not change the number of chains
-    FrontPoint const empty_point = left_stone || above_stone ? FrontPoint::LIBERTY : FrontPoint::OPEN;
     int const waste_of_empty = 2 * column.is_open(row) + (left_stone && above_stone);
-    if (!(must_cover_ && column.is_open(row)) &&
-        waste_and_chains + waste_of_empty <= limits_.limit(width_, row, numbers.add(row + 1, empty_point, known), below, false)) {
+    if (!(must_cover_ && column.is_open(row)) && waste_and_chains + waste_of_empty <= limit(place_of_empty)) {
         ChainColumn with_empty(column);
         if (with_empty.add_empty(height_, row, must_cover_)) f(with_empty);
     }
 
     if (column.is_finished()) return;
-    bool const is_joined = left_stone && column.has_stone(row + 1);
-    int const limit = limits_.limit(width_, row, numbers.add(row + 1, FrontPoint::STONE, known_above_stone), below, is_joined);
+    int const limit_of_stone = limit(place_of_stone);
     // Without the waste of a loop. The stone can make 1 chain less
-    int const waste_of_stone = (row == 0) + (column.point(row) == FrontPoint::LIBERTY) +
+    int const waste_of_stone = (row == 0) + (row == height_ - 1) + (column.point(row) == FrontPoint::LIBERTY) +
         (row > 0 && column.point(row - 1) == FrontPoint::LIBERTY);
-    if (waste_and_chains + waste_of_stone - 1 > limit) return;
+    if (waste_and_chains + waste_of_stone - 1 > limit_of_stone) return;
     ChainColumn with_stone(column);
     with_stone.add_stone(height_, row);
-    if (with_stone.waste() + with_stone.nr_chains(height_) - 1 <= limit) f(with_stone);
+    if (with_stone.waste() + with_stone.nr_chains(height_) - 1 <= limit_of_stone) f(with_stone);
 }
 
-template <class Function>
-void GroupSearch::add_point_in_last_row(ChainColumn const& column, Function const& f) const {
-    int const row = height_ - 1;
-    auto use_if_wanted = [&](ChainColumn const& result) {
-        size_t number = 0;
-        for (int i = 0; i < height_; ++i) number = limits_.numbers().add(i + 1, result.point(i), number);
-        if (result.waste() + result.nr_chains(height_) - 1 <= limits_.limit_after_last_row(width_, number)) f(result);
-    };
-    ChainColumn with_empty(column);
-    if (with_empty.add_empty(height_, row, must_cover_)) use_if_wanted(with_empty);
-    if (column.is_finished()) return;
-    ChainColumn with_stone(column);
-    with_stone.add_stone(height_, row);
-    use_if_wanted(with_stone);
-}
-
-inline size_t GroupSearch::portion_of(ChainColumn::Packed packed, int first_row, int end_row, size_t nr_portions) const {
+inline ChainColumn::Packed GroupSearch::surroundings_number(ChainColumn::Packed packed, WasteLimits::Stretch const& stretch) const {
     typedef ChainColumn::Packed Packed;
-    Packed const all_rows = ~static_cast<Packed>(0) >> (sizeof(Packed) * CHAR_BIT - 4 * height_);
-    Packed const above = (static_cast<Packed>(1) << 4 * first_row) - 1;
-    Packed const below = all_rows & ~((static_cast<Packed>(1) << 4 * end_row) - 1);
-    Packed const key = (ChainColumn::stones(packed) & (above | below)) | (ChainColumn::open_points(packed) & below) << 1;
+    int const BITS_PER_ROW = 4;
+    Packed const all_rows = ~static_cast<Packed>(0) >> (sizeof(Packed) * CHAR_BIT - BITS_PER_ROW * height_);
+    Packed const above = (static_cast<Packed>(1) << BITS_PER_ROW * stretch.first_window_row()) - 1;
+    Packed const below = all_rows & ~((static_cast<Packed>(1) << BITS_PER_ROW * stretch.end_row()) - 1);
+    return (ChainColumn::stones(packed) | ChainColumn::open_points(packed) << 1) & (above | below);
+}
+
+inline size_t GroupSearch::portion_of(ChainColumn::Packed packed, WasteLimits::Stretch const& stretch, size_t nr_portions) const {
+    ChainColumn::Packed const number = surroundings_number(packed, stretch);
     // Mix the bits
-    uint64_t hash = static_cast<uint64_t>(key) * UINT64_C(0x9E3779B97F4A7C15) ^
-        static_cast<uint64_t>(key >> 64) * UINT64_C(0xC2B2AE3D27D4EB4F);
+    uint64_t hash = static_cast<uint64_t>(number) * UINT64_C(0x9E3779B97F4A7C15) ^
+        static_cast<uint64_t>(number >> 64) * UINT64_C(0xC2B2AE3D27D4EB4F);
     hash = (hash ^ hash >> 32) * UINT64_C(0x9E3779B97F4A7C15);
     return (hash >> 32) * nr_portions >> 32;
 }
@@ -355,16 +361,66 @@ inline size_t GroupSearch::nr_portions_for(size_t nr_columns) {
     return std::max<size_t>(1, std::min(PORTIONS_PER_THREAD * omp_get_max_threads(), nr_columns / LEAST_COLUMNS));
 }
 
-inline int GroupSearch::end_row_for(int first_row, size_t nr_columns) const {
-    // With more rows more columns have to be in the same portion. For few columns that
-    // can be nearly all of them
-    int const MOST_ROWS = 7;
-    size_t const FEW_COLUMNS_PER_THREAD = 1600, nr_threads = omp_get_max_threads();
-    if (nr_threads > 1 && nr_columns < FEW_COLUMNS_PER_THREAD * nr_threads) return first_row + 1;
-    // Divide the rows that are left equally
-    int const nr_rows = height_ - first_row, nr_times = (nr_rows + MOST_ROWS - 1) / MOST_ROWS;
-    return first_row + (nr_rows + nr_times - 1) / nr_times;
-}
+class GroupSearch::PortionWorker {
+  public:
+    PortionWorker(GroupSearch const& search, int stretch_number) :
+        search_(search), stretch_number_{stretch_number}, stretch_(search.limits_.stretch(stretch_number)),
+        limits_(stretch_.size() * WasteLimits::NR_LANES) {}
+
+    // Calls f(counted column) for each result. All are different
+    template <class Function>
+    void add_points(std::vector<CountedColumn> const& portion, Function const& f) {
+        by_surroundings_.clear();
+        for (CountedColumn const& counted: portion)
+            by_surroundings_.emplace_back(search_.surroundings_number(counted.column, stretch_), &counted);
+        std::sort(by_surroundings_.begin(), by_surroundings_.end());
+        for (size_t next = 0; next < by_surroundings_.size(); ) {
+            // The columns of lane i are those from begins_[i] to begins_[i+1]
+            begins_.assign(1, next);
+            lanes_.clear();
+            while (lanes_.size() < WasteLimits::NR_LANES && next < by_surroundings_.size()) {
+                ChainColumn const column(by_surroundings_[next].second->column);
+                lanes_.push_back(search_.limits_.surroundings(stretch_number_, [&](int row) { return column.point(row); }));
+                do ++next; while (next < by_surroundings_.size() && by_surroundings_[next].first == by_surroundings_[begins_.back()].first);
+                begins_.push_back(next);
+            }
+            search_.limits_.calculate(search_.width_, stretch_number_, lanes_, limits_.data());
+            for (size_t lane = 0; lane < lanes_.size(); ++lane) {
+                add_points_in_lane(lane);
+                for (CountedColumn const& counted: columns_) f(counted);
+            }
+        }
+    }
+
+  private:
+    // The results are in columns_
+    void add_points_in_lane(size_t lane) {
+        columns_.clear();
+        for (size_t i = begins_[lane]; i < begins_[lane + 1]; ++i) columns_.push_back(*by_surroundings_[i].second);
+        for (int nr_known = 0; nr_known < stretch_.nr_rows(); ++nr_known) {
+            bool const is_last_row = stretch_.first_row() + nr_known == search_.height_ - 1;
+            results_.clear();
+            for (CountedColumn const& counted: columns_)
+                search_.add_point(ChainColumn(counted.column), stretch_, nr_known, &limits_[lane], [&](ChainColumn const& column) {
+                    ChainColumn::Packed const packed = column.pack();
+                    results_.push_back(CountedColumn{is_last_row ? search_.lowest_version(packed) : packed, counted.count});
+                });
+            std::sort(results_.begin(), results_.end());
+            results_.resize(join_equal(results_.data(), results_.data() + results_.size(), add_if_equal) - results_.data());
+            columns_.swap(results_);
+        }
+    }
+
+    GroupSearch const& search_;
+    int const stretch_number_;
+    WasteLimits::Stretch const& stretch_;
+    // See WasteLimits::calculate()
+    std::vector<int8_t> limits_;
+    std::vector<WasteLimits::Surroundings> lanes_;
+    std::vector<size_t> begins_;
+    std::vector<std::pair<ChainColumn::Packed, CountedColumn const*>> by_surroundings_;
+    std::vector<CountedColumn> columns_, results_;
+};
 
 inline void GroupSearch::add_board_column() {
     if (remembers_columns_) earlier_columns_.push_back(columns_);
@@ -375,54 +431,43 @@ inline void GroupSearch::add_board_column() {
         return Portions(nr_threads, std::vector<std::vector<CountedColumn>>(nr_portions));
     };
     size_t nr_portions = nr_portions_for(columns_.size());
-    int first_row = 0, end_row = end_row_for(0, columns_.size());
     Portions portions = empty_portions(nr_portions);
     #pragma omp parallel for schedule(static) if(nr_portions > 1)
     for (size_t i = 0; i < columns_.size(); ++i)
-        portions[omp_get_thread_num()][portion_of(columns_[i].column, first_row, end_row, nr_portions)].push_back(columns_[i]);
+        portions[omp_get_thread_num()][portion_of(columns_[i].column, limits_.stretch(0), nr_portions)].push_back(columns_[i]);
 
     std::vector<CountedColumns> complete(nr_threads);
-    while (first_row < height_) {
+    for (int stretch_number = 0; stretch_number < limits_.nr_stretches(); ++stretch_number) {
         size_t nr_columns = 0;
         for (auto const& by_thread: portions)
             for (auto const& portion: by_thread) nr_columns += portion.size();
-        bool const is_last = end_row == height_;
-        // The number of columns after these rows is not known yet, but it is about the same
-        size_t const nr_next_portions = is_last ? 0 : nr_portions_for(nr_columns);
-        int const next_end_row = is_last ? height_ : end_row_for(end_row, nr_columns);
+        WasteLimits::Stretch const* const next_stretch =
+            stretch_number + 1 < limits_.nr_stretches() ? &limits_.stretch(stretch_number + 1) : nullptr;
+        // The number of columns after this stretch is not known yet, but it is about the same
+        size_t const nr_next_portions = next_stretch ? nr_portions_for(nr_columns) : 0;
         Portions next_portions = empty_portions(nr_next_portions);
         #pragma omp parallel if(nr_portions > 1)
         {
             size_t const thread = omp_get_thread_num();
-            std::vector<CountedColumn> columns, results;
+            PortionWorker worker(*this, stretch_number);
+            std::vector<CountedColumn> portion;
             #pragma omp for schedule(dynamic, 1)
             for (size_t i = 0; i < nr_portions; ++i) {
-                columns.clear();
+                portion.clear();
                 for (auto& by_thread: portions) {
-                    columns.insert(columns.end(), by_thread[i].begin(), by_thread[i].end());
+                    portion.insert(portion.end(), by_thread[i].begin(), by_thread[i].end());
                     std::vector<CountedColumn>().swap(by_thread[i]);
                 }
-                for (int row = first_row; row < end_row; ++row) {
-                    results.clear();
-                    for (CountedColumn const& counted: columns)
-                        add_point(ChainColumn(counted.column), row, [&](ChainColumn const& column) {
-                            ChainColumn::Packed const packed = column.pack();
-                            results.push_back(CountedColumn{row == height_ - 1 ? lowest_version(packed) : packed, counted.count});
-                        });
-                    std::sort(results.begin(), results.end());
-                    results.resize(join_equal(results.data(), results.data() + results.size(), add_if_equal) - results.data());
-                    columns.swap(results);
-                }
-                if (is_last) complete[thread].insert(complete[thread].end(), columns.begin(), columns.end());
-                else
-                    for (CountedColumn const& counted: columns)
-                        next_portions[thread][portion_of(counted.column, end_row, next_end_row, nr_next_portions)].push_back(counted);
+                worker.add_points(portion, [&](CountedColumn const& counted) {
+                    if (next_stretch)
+                        next_portions[thread][portion_of(counted.column, *next_stretch, nr_next_portions)].push_back(counted);
+                    else
+                        complete[thread].push_back(counted);
+                });
             }
         }
         portions.swap(next_portions);
         nr_portions = nr_next_portions;
-        first_row = end_row;
-        end_row = next_end_row;
     }
     // A column and the upside down version of an equal one can be in different portions
     columns_ = sorted_together(complete, [](CountedColumn const& counted) { return counted; }, add_if_equal);

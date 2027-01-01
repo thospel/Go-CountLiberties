@@ -1,6 +1,10 @@
 // The highest waste that a column can have if it must still lead to a group with a
 // wanted number of liberties. The section "Counting the best groups" in README.md
 // explains the method and proves that it never drops such a group.
+//
+// Most limits are not stored. The rows are divided into stretches of a few rows. Only
+// the limits after the last row of every stretch are stored, and the limits after the
+// other rows of a stretch are calculated from these when they are needed.
 
 #ifndef WASTE_LIMITS_HPP
 #define WASTE_LIMITS_HPP
@@ -57,31 +61,46 @@ class PatternNumbers {
                 added_[rows - 1][static_cast<int>(point)] = begin(rows, point) - first_rest(rows, point);
     }
     size_t count(int rows) const { return counts_[rows]; }
-    // The patterns with this point at the end are numbered from begin to end
+    // The number of the first pattern with this point at the end
     size_t begin(int rows, FrontPoint point) const {
         return point == FrontPoint::OPEN ? 0 : point == FrontPoint::LIBERTY ? nr_open_[rows] : nr_open_[rows] + counts_[rows - 1];
     }
-    size_t end(int rows, FrontPoint point) const {
-        return point == FrontPoint::STONE ? counts_[rows] : begin(rows, point == FrontPoint::OPEN ? FrontPoint::LIBERTY : FrontPoint::STONE);
-    }
+    // The number of a pattern is the one of the pattern without the point at the end, of
+    // rows - 1 rows, plus this. So it is a sum with one term for each row. The type has no
+    // negative numbers, but the sum is right
+    size_t added(int rows, FrontPoint point) const { return added_[rows - 1][static_cast<int>(point)]; }
+
+  private:
     // The number of the first pattern that can be left without this point
     size_t first_rest(int rows, FrontPoint point) const {
         // Next to a stone there can be anything but an open point
         return point == FrontPoint::STONE ? nr_open_[rows - 1] : 0;
     }
-    // Add a point to the pattern of rows - 1 rows with number rest
-    size_t add(int rows, FrontPoint point, size_t rest) const {
-        return rest + added_[rows - 1][static_cast<int>(point)];
-    }
-
-  private:
     // Index is the number of rows
     std::vector<size_t> counts_;
     // How many of these have an open point at the end (or a stone: that is as many)
     std::vector<size_t> nr_open_;
-    // What add() adds to the number. Index is the number of rows minus 1 and the point.
-    // The type has no negative numbers, but the sum is right for those too
+    // For added(). Index is the number of rows minus 1 and the point
     std::vector<std::array<size_t, 3>> added_;
+};
+
+/* ========================================================================= */
+
+// Gives every front of some set its own place in a table. That is a sum with one term
+// for each row, which only depends on the point in that row
+class TablePlaces {
+  public:
+    explicit TablePlaces(int nr_rows) : terms_(nr_rows) {}
+
+    size_t start() const { return start_; }
+    size_t term(int row, FrontPoint point) const { return terms_[row][static_cast<int>(point)]; }
+    // These can be negative. The type has no negative numbers, but the sum is right
+    void add_to_start(size_t places) { start_ += places; }
+    void set_term(int row, FrontPoint point, size_t places) { terms_[row][static_cast<int>(point)] = places; }
+
+  private:
+    size_t start_ = 0;
+    std::vector<std::array<size_t, 3>> terms_;
 };
 
 /* ========================================================================= */
@@ -91,22 +110,94 @@ class WasteLimits {
   public:
     // There is no last width
     static int const EVERY_WIDTH = 0;
+    // For so many different surroundings limits are calculated at once, see calculate().
+    // Each of them has its own lane
+    static int const NR_LANES = 32;
+
+    // A series of rows. Adding the points in these rows of a board column only changes the
+    // front in these rows and in the row above them. All these rows together are the
+    // window. The points of the front in the other rows are the surroundings, which stay
+    // the same.
+    // There are tables for each number of points of the stretch that are already in the
+    // board column, from 0 to all of them. Each has a place for every pattern of the window
+    class Stretch {
+      public:
+        Stretch(PatternNumbers const& numbers, int height, bool must_cover, int first_row, int end_row);
+
+        int first_row() const { return first_row_; }
+        int end_row() const { return end_row_; }
+        int nr_rows() const { return end_row_ - first_row_; }
+        int first_window_row() const { return first_row_ - has_row_above_; }
+        int nr_window_rows() const { return end_row_ - first_window_row(); }
+        // The places if nr_known points of the stretch are in the board column. Row 0 is the
+        // first row of the window
+        TablePlaces const& normal(int nr_known) const { return normal_[nr_known]; }
+        // The same if the newest point is joined, so this point and the one below it are
+        // stones. After the last point of the stretch the one below it is not in the window
+        TablePlaces const& joined(int nr_known) const { return joined_[nr_known]; }
+        size_t normal_size(int nr_known) const { return normal_sizes_[nr_known]; }
+        size_t joined_size(int nr_known) const { return joined_sizes_[nr_known]; }
+        // Of all these tables together
+        size_t size() const { return size_; }
+
+      private:
+        friend class WasteLimits;
+        typedef std::vector<FrontPoint> Window;
+
+        // How a limit follows from those after the next point, which is a stone or empty
+        struct Dependency {
+            uint32_t place, after_stone, after_empty;
+            int8_t stone_waste, empty_waste;
+            bool can_be_empty;
+        };
+
+        static size_t place(TablePlaces const& places, Window const& window);
+        // All patterns of the window that are possible
+        std::vector<Window> windows(int nr_known) const;
+        void add_dependencies(Window const& window, int nr_known, int height, bool must_cover);
+
+        int first_row_, end_row_, has_row_above_;
+        std::vector<TablePlaces> normal_, joined_;
+        std::vector<size_t> normal_sizes_, joined_sizes_;
+        size_t size_ = 0;
+        // Index is the number of known points, without the next one
+        std::vector<std::vector<Dependency>> dependencies_;
+    };
+
+    // What calculate() needs to know about the points outside a window
+    struct Surroundings {
+        // The terms of these points for the places in the stored tables
+        size_t normal_place, joined_place;
+        // See edge_waste()
+        int waste_at_edge;
+        bool has_stone_below;
+    };
 
     // Wanted are groups with at least added_liberties more than the formula. With
     // must_cover all empty points must be liberties. If there is no last width,
-    // first_width must be at least 4: from there the formula is regular
-    WasteLimits(int height, int first_width, int last_width, int added_liberties, bool must_cover);
+    // first_width must be at least 4: from there the formula is regular.
+    // Longer stretches need less memory. But the tables of a stretch must fit in the
+    // cache of a processor, and for 1 row more these are about 2.4 times larger. The
+    // limits don't depend on most_rows
+    WasteLimits(int height, int first_width, int last_width, int added_liberties, bool must_cover, int most_rows = 8);
 
-    PatternNumbers const& numbers() const { return numbers_; }
-    // The highest value of the waste plus the number of chains minus 1, for a front
-    // where the newest point is in this row of this board column (both from 0), but not
-    // in the last row. Everything above it is impossible. A finished group counts as 1
-    // chain. "known" is the number of the pattern from the top row to this row, and
-    // "below" the number of the pattern from the last row up to the row below this one
-    int limit(int board_column, int row, size_t known, size_t below, bool is_joined) const;
-    // The same after the last row of this board column. "number" is the number of the
-    // pattern of all rows, from any side
-    int limit_after_last_row(int board_column, size_t number) const;
+    int nr_stretches() const { return stretches_.size(); }
+    Stretch const& stretch(int number) const { return stretches_[number]; }
+    // point(row) is the point of the front in that row
+    template <class GetPoint>
+    Surroundings surroundings(int stretch_number, GetPoint const& point) const;
+    // Calculates all limits in this stretch of this board column (from 0), for at most
+    // NR_LANES surroundings. Each has its own lane: the limit for place p in lane i is
+    // limits[p * NR_LANES + i]. There must be room for Stretch::size() places. The tables
+    // for 0 known points are not calculated
+    void calculate(int board_column, int stretch_number, std::vector<Surroundings> const& lanes, int8_t* limits) const;
+    // A limit from calculate() is the highest value of the waste plus the number of
+    // chains minus 1, for a front after adding a point. Everything above it is
+    // impossible. A finished group counts as 1 chain. It is stored relative to
+    // reference_waste(board_column), this returns the real one
+    static int real_limit(int8_t limit, int reference_waste) {
+        return limit == NO_LIMIT ? INFINITE : limit == IMPOSSIBLE ? -INFINITE : limit + reference_waste;
+    }
 
     // The lowest number of liberties that is wanted
     int wanted_liberties(int width) const {
@@ -121,33 +212,35 @@ class WasteLimits {
 
   private:
     typedef LongList<int8_t> Limits;
-    // The limits for a number of known points in the newest board column. Each limit
-    // belongs to a pattern of these points, and one of the rows below them. The patterns
-    // with neighbouring limits only differ in the side that has the most patterns. So
-    // there are always long series of limits that are calculated in the same way
-    struct Table {
-        // For all patterns, or only for a stone above a stone
-        Table(PatternNumbers const& numbers, int nr_known, int nr_below, bool is_for_joined);
-        int8_t* at(size_t known, size_t below) { return limits.data() + index(known, below); }
-        int8_t const* at(size_t known, size_t below) const { return limits.data() + index(known, below); }
-        size_t index(size_t known, size_t below) const {
-            return (known - first_known) * known_step + (below - first_below) * below_step;
-        }
-
-        // The numbers of the patterns
-        size_t first_known, end_known, first_below, end_below;
-        // How far limits are apart if the number of one of the patterns is 1 higher
-        size_t known_step, below_step;
-        Limits limits;
+    // The places of the limits after the last point of a stretch, for all fronts. These are
+    // ordered by the pattern above the window, then by the one below it, then by the one
+    // of the window. So all limits that calculate() needs for some surroundings are next
+    // to each other
+    struct StoredPlaces {
+        TablePlaces normal, joined;
+        size_t normal_size, joined_size;
     };
-    // The limits after each point of one board column
+    // The tables of one board column. Index is the number of the stretch. Those after the
+    // last stretch are not stored here: they follow from the limits at the start of the
+    // next board column
     struct BoardColumn {
-        // Index is the number of points that are known in the board column, for 0 the
-        // previous one has just been completed
-        std::vector<Table> normal;
-        // The same if the newest point is joined. Not used for 0 points
-        std::vector<Table> joined;
+        std::vector<Limits> normal, joined;
+        // Before the first point of this board column. The places are those after the last
+        // stretch for the front upside down, which has the same limit
+        Limits at_start;
     };
+    // A pattern of all rows at one side of a window, with its terms of the sums for places
+    struct Side {
+        Surroundings surroundings;
+        // For the tables with the limits before the first point of the stretch
+        size_t to_normal, to_joined;
+        // The point next to the window, if this side has rows
+        bool has_rows;
+        FrontPoint nearest;
+    };
+    // All patterns at both sides of a window
+    struct Sides { std::vector<Side> above, below; };
+
     // Special limits. IMPOSSIBLE: no waste is low enough. NO_LIMIT: no waste is too high.
     // A limit that is too high for 8 bits becomes NO_LIMIT, which never drops a wanted
     // group. That only happens for height 1.
@@ -160,23 +253,33 @@ class WasteLimits {
     int budget(int width) const {
         return waste_of_liberties(height_, width, wanted_liberties(width));
     }
-    // Calculate the limits of one board column. after_last has the limits after its last
-    // point, which are relative to a reference waste that is higher by added_reference
-    void calculate(BoardColumn& column, Table const& after_last, int added_reference) const;
-    void calculate(BoardColumn& column, int nr_known, Table const& after, int added_reference) const;
-    // The limits after the last point of a board column: those before the first point of
-    // the next one, and if can_end is true the board may also end here with this waste
-    Table after_last_point(Table const& before_next, bool can_end, int waste) const;
-    // Raises limits to what is possible if the next point adds this waste. The limits
-    // after that point are after_step apart
-    static void raise(int8_t* limits, int8_t const* after, size_t after_step, size_t size, int added_waste);
+    // The waste if the board ends at the right of a front is the sum of this for all its
+    // points. INFINITE if the board can't end there
+    static int edge_waste(FrontPoint point, bool must_cover) {
+        return point == FrontPoint::OPEN ? must_cover ? INFINITE : 2 : point == FrontPoint::STONE;
+    }
+    StoredPlaces stored_places(int stretch_number) const;
+    // The rows from first_row up to end_row are at one side of the window
+    std::vector<Side> side(int stretch_number, int first_row, int end_row, bool is_below) const;
+    // All limits of a board column that are stored. "next" is the next one, or nullptr if
+    // the board can't be wider
+    void calculate_stored(BoardColumn& column, int board_column, BoardColumn const* next, std::vector<Sides> const& sides) const;
+    void calculate_stored(BoardColumn& column, int board_column, BoardColumn const* next, int stretch_number, Sides const& sides) const;
+    // The limits after the last point of the stretch, from the stored ones
+    void copy_stored(BoardColumn const& column, int board_column, BoardColumn const* next, int stretch_number,
+                     std::vector<Surroundings> const& lanes, int8_t* limits) const;
+    // The limits if nr_known points are known, from those with 1 point more
+    static void calculate_before_point(Stretch const& stretch, int nr_known, int8_t* limits);
 
     int const height_, first_width_, last_width_, added_liberties_;
     bool const must_cover_;
     PatternNumbers const numbers_;
-    // The waste at the right edge for each complete board column. INT8_MAX if the board
-    // can't end there
-    Limits edge_waste_;
+    std::vector<Stretch> stretches_;
+    // Index is the number of the stretch
+    std::vector<StoredPlaces> stored_;
+    // See edge_waste(). For the window of the last stretch after its last point. Index is
+    // the place in its table
+    std::vector<int> window_edge_wastes_;
     // Index is the board column, or its remainder after division by 3 if there is no
     // last width. The limits are relative to the reference waste of a board that ends
     // before this board column
@@ -185,237 +288,413 @@ class WasteLimits {
     int first_references_[3], added_per_period_;
 };
 
-inline WasteLimits::Table::Table(PatternNumbers const& numbers, int nr_known, int nr_below, bool is_for_joined) :
-    first_known{is_for_joined ? numbers.begin(nr_known, FrontPoint::STONE) : 0}, end_known{numbers.count(nr_known)},
-    first_below{is_for_joined ? numbers.begin(nr_below, FrontPoint::STONE) : 0}, end_below{numbers.count(nr_below)}
-{
-    bool const has_more_known = nr_known > nr_below;
-    known_step = has_more_known ? 1 : end_below - first_below;
-    below_step = has_more_known ? end_known - first_known : 1;
-    limits = Limits((end_known - first_known) * (end_below - first_below));
-    prefer_huge_pages(limits.data(), limits.size());
+/* ========================================================================= */
+
+inline size_t WasteLimits::Stretch::place(TablePlaces const& places, Window const& window) {
+    size_t place = places.start();
+    for (size_t row = 0; row < window.size(); ++row) place += places.term(row, window[row]);
+    return place;
 }
 
-inline WasteLimits::WasteLimits(int height, int first_width, int last_width, int added_liberties, bool must_cover) :
+inline WasteLimits::Stretch::Stretch(PatternNumbers const& numbers, int height, bool must_cover, int first_row, int end_row) :
+    first_row_{first_row}, end_row_{end_row}, has_row_above_{first_row > 0}
+{
+    int const nr_window = nr_window_rows();
+    for (int nr_known = 0; nr_known <= nr_rows(); ++nr_known) {
+        // Of the window: the patterns down to the newest point and those below it have
+        // their own numbers, as in PatternNumbers
+        int const nr_above = has_row_above_ + nr_known, nr_below = nr_window - nr_above;
+        size_t const first_above = nr_above ? numbers.begin(nr_above, FrontPoint::STONE) : 0;
+        size_t const first_below = nr_below ? numbers.begin(nr_below, FrontPoint::STONE) : 0;
+        size_t const nr_joined_above = nr_above ? numbers.count(nr_above) - first_above : 0;
+        size_t const nr_joined_below = numbers.count(nr_below) - first_below;
+        TablePlaces normal(nr_window), joined(nr_window);
+        for (int row = 0; row < nr_window; ++row)
+            for (FrontPoint point: {FrontPoint::OPEN, FrontPoint::LIBERTY, FrontPoint::STONE}) {
+                bool const is_above = row < nr_above;
+                size_t const added = is_above ? numbers.added(row + 1, point) : numbers.added(nr_window - row, point);
+                normal.set_term(row, point, is_above ? added * numbers.count(nr_below) : added);
+                joined.set_term(row, point, is_above ? added * nr_joined_below : added);
+            }
+        normal_sizes_.push_back(numbers.count(nr_above) * numbers.count(nr_below));
+        joined_sizes_.push_back(nr_joined_above * nr_joined_below);
+        normal.add_to_start(size_);
+        size_ += normal_sizes_.back();
+        joined.add_to_start(size_ - first_above * nr_joined_below - first_below);
+        size_ += joined_sizes_.back();
+        normal_.push_back(normal);
+        joined_.push_back(joined);
+    }
+    dependencies_.resize(nr_rows());
+    for (int nr_known = 0; nr_known < nr_rows(); ++nr_known)
+        for (Window const& window: windows(nr_known)) add_dependencies(window, nr_known, height, must_cover);
+}
+
+inline bool is_open_next_to_stone(FrontPoint a, FrontPoint b) {
+    return (a == FrontPoint::OPEN && b == FrontPoint::STONE) || (a == FrontPoint::STONE && b == FrontPoint::OPEN);
+}
+
+inline auto WasteLimits::Stretch::windows(int nr_known) const -> std::vector<Window> {
+    std::vector<Window> all(1);
+    for (int row = 0; row < nr_window_rows(); ++row) {
+        std::vector<Window> longer;
+        for (Window const& window: all)
+            for (FrontPoint point: {FrontPoint::OPEN, FrontPoint::LIBERTY, FrontPoint::STONE}) {
+                // The newest point and the one below it are in different board columns
+                bool const are_neighbours = row > 0 && row != has_row_above_ + nr_known;
+                if (are_neighbours && is_open_next_to_stone(window.back(), point)) continue;
+                longer.push_back(window);
+                longer.back().push_back(point);
+            }
+        all.swap(longer);
+    }
+    return all;
+}
+
+inline void WasteLimits::Stretch::add_dependencies(Window const& window, int nr_known, int height, bool must_cover) {
+    // The new point is in this row of the window, and in this row of the board
+    int const new_row = has_row_above_ + nr_known, row = first_row_ + nr_known;
+    FrontPoint const left = window[new_row];
+    // The first row has no point above it. That has the same waste as an open point
+    bool const above_open    = new_row > 0 && window[new_row - 1] == FrontPoint::OPEN;
+    bool const above_liberty = new_row > 0 && window[new_row - 1] == FrontPoint::LIBERTY;
+    bool const above_stone   = new_row > 0 && window[new_row - 1] == FrontPoint::STONE;
+    bool const left_stone = left == FrontPoint::STONE, is_loop_or_join = left_stone && above_stone;
+
+    Dependency normal;
+    normal.place = place(normal_[nr_known], window);
+
+    Window with_empty(window);
+    with_empty[new_row] = left_stone || above_stone ? FrontPoint::LIBERTY : FrontPoint::OPEN;
+    normal.can_be_empty = !(must_cover && left == FrontPoint::OPEN);
+    normal.after_empty = normal.can_be_empty ? place(normal_[nr_known + 1], with_empty) : 0;
+    normal.empty_waste = is_loop_or_join + 2 * (left == FrontPoint::OPEN);
+
+    Window with_stone(window);
+    with_stone[new_row] = FrontPoint::STONE;
+    if (above_open) with_stone[new_row - 1] = FrontPoint::LIBERTY;
+    // The new point is joined if the point at the left and the one below that are
+    // stones. After the last point of the stretch the one below that is not known here:
+    // copy_stored() gives each lane the right limits
+    bool const is_last = nr_known + 1 == nr_rows();
+    bool const is_joined = left_stone && (is_last || window[new_row + 1] == FrontPoint::STONE);
+    normal.after_stone = place((is_joined ? joined_ : normal_)[nr_known + 1], with_stone);
+    int const waste = (row == 0) + (row == height - 1) + (left == FrontPoint::LIBERTY) + above_liberty;
+    // See the proof in README.md: 1 for a stone that starts a chain, -1 for a stone that
+    // joins 2 chains or makes a loop
+    normal.stone_waste = waste + 1 - left_stone - above_stone;
+    dependencies_[nr_known].push_back(normal);
+
+    // The newest point can be joined: it is the one above, and the one at the left is
+    // below it
+    if (!is_loop_or_join) return;
+    Dependency joined(normal);
+    joined.place = place(joined_[nr_known], window);
+    // A solid square of 2 by 2 stones is certainly a loop
+    int const SQUARE_WASTE = 2;
+    joined.stone_waste = waste + SQUARE_WASTE;
+    dependencies_[nr_known].push_back(joined);
+}
+
+/* ========================================================================= */
+
+inline WasteLimits::WasteLimits(int height, int first_width, int last_width, int added_liberties, bool must_cover,
+                                int most_rows) :
     height_{height}, first_width_{first_width}, last_width_{last_width}, added_liberties_{added_liberties},
-    must_cover_{must_cover}, numbers_{height}, edge_waste_(1, 0)
+    must_cover_{must_cover}, numbers_{height}
 {
     // The formula is regular from here
     int const regular = 3 * (height + 1);
     added_per_period_ = budget(regular + 3) - budget(regular);
     for (int i = 0; i < 3; ++i) first_references_[i] = budget(regular + i) - (height + 1) * added_per_period_;
 
-    // Starting the threads takes longer than the work for less rows
-    int const MANY_ROWS = 10;
-    for (int rows = 1; rows <= height; ++rows) {
-        Limits longer(numbers_.count(rows));
-        for (FrontPoint point: {FrontPoint::OPEN, FrontPoint::LIBERTY, FrontPoint::STONE}) {
-            int8_t const waste = point == FrontPoint::OPEN ? 2 : point == FrontPoint::STONE ? 1 : 0;
-            size_t const begin = numbers_.begin(rows, point), rest = numbers_.first_rest(rows, point);
-            #pragma omp parallel for schedule(static) if(rows > MANY_ROWS)
-            for (size_t i = begin; i < numbers_.end(rows, point); ++i)
-                longer[i] = must_cover && (point == FrontPoint::OPEN || edge_waste_[rest + i - begin] == INT8_MAX) ?
-                    INT8_MAX : edge_waste_[rest + i - begin] + waste;
+    int const nr_stretches = (height + most_rows - 1) / most_rows;
+    for (int i = 0; i < nr_stretches; ++i)
+        stretches_.emplace_back(numbers_, height, must_cover, height * i / nr_stretches, height * (i + 1) / nr_stretches);
+    for (int i = 0; i < nr_stretches; ++i) stored_.push_back(stored_places(i));
+    Stretch const& last = stretches_.back();
+    TablePlaces const& last_places = last.normal(last.nr_rows());
+    window_edge_wastes_.resize(last.normal_size(last.nr_rows()));
+    for (Stretch::Window const& window: last.windows(last.nr_rows())) {
+        int& waste = window_edge_wastes_[Stretch::place(last_places, window) - last_places.start()];
+        for (FrontPoint point: window) waste += edge_waste(point, must_cover);
+    }
+    std::vector<Sides> sides;
+    for (int i = 0; i < nr_stretches; ++i)
+        sides.push_back(Sides{side(i, 0, stretches_[i].first_window_row(), false), side(i, stretches_[i].end_row(), height, true)});
+
+    auto impossible_limits = [](size_t size) {
+        Limits limits(size);
+        prefer_huge_pages(limits.data(), size);
+        // Not every place belongs to a front that is possible
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < size; ++i) limits[i] = IMPOSSIBLE;
+        return limits;
+    };
+    int const PERIOD = 3;
+    columns_.resize(last_width ? last_width : PERIOD);
+    for (BoardColumn& column: columns_) {
+        for (int i = 0; i + 1 < nr_stretches; ++i) {
+            column.normal.push_back(impossible_limits(stored_[i].normal_size));
+            column.joined.push_back(impossible_limits(stored_[i].joined_size));
         }
-        edge_waste_.swap(longer);
+        column.at_start = impossible_limits(stored_.back().normal_size);
     }
 
-    columns_.resize(last_width ? last_width : 3);
-    for (auto& column: columns_)
-        for (int nr_known = 0; nr_known < height; ++nr_known) {
-            column.normal.emplace_back(numbers_, nr_known, height - nr_known, false);
-            if (nr_known) column.joined.emplace_back(numbers_, nr_known, height - nr_known, true);
-            else column.joined.emplace_back(numbers_, 0, 0, false);
-        }
-
-    Table all_impossible(numbers_, 0, height, false);
-    #pragma omp parallel for schedule(static)
-    for (size_t i = 0; i < all_impossible.limits.size(); ++i) all_impossible.limits[i] = IMPOSSIBLE;
     if (last_width) {
         for (int i = last_width - 1; i >= 0; --i)
-            calculate(columns_[i], after_last_point(i + 1 < last_width ? columns_[i + 1].normal[0] : all_impossible,
-                                                    i + 1 >= first_width, budget(i + 1)), 0);
+            calculate_stored(columns_[i], i, i + 1 < last_width ? &columns_[i + 1] : nullptr, sides);
         return;
     }
     // Start with the last board column of an extremely wide board, and go to the left.
     // The limits of a board column only depend on those before the first point of the
     // next one. So as soon as these are the same as 3 board columns more to the right,
     // all limits repeat
-    int const PERIOD = 3;
     bool is_same = false;
     for (int nr_done = 0, i = PERIOD - 1; !is_same; ++nr_done, i = (i + PERIOD - 1) % PERIOD) {
-        Table const after_last = after_last_point(nr_done ? columns_[(i + 1) % PERIOD].normal[0] : all_impossible, true, 0);
-        Limits& limits = columns_[i].normal[0].limits;
-        Limits previous(limits.size());
-        previous.swap(limits);
-        calculate(columns_[i], after_last, reference_waste(i + 1) - reference_waste(i));
+        Limits previous = impossible_limits(stored_.back().normal_size);
+        previous.swap(columns_[i].at_start);
+        calculate_stored(columns_[i], i, nr_done ? &columns_[(i + 1) % PERIOD] : nullptr, sides);
         if (nr_done < PERIOD) continue;
+        Limits const& limits = columns_[i].at_start;
         is_same = true;
         #pragma omp parallel for schedule(static) reduction(&&: is_same)
         for (size_t j = 0; j < limits.size(); ++j) is_same = is_same && limits[j] == previous[j];
     }
 }
 
-inline auto WasteLimits::after_last_point(Table const& before_next, bool can_end, int waste) const -> Table {
-    // The number of the complete column counts its rows from the other side here. That
-    // doesn't matter, because upside down columns have the same limit
-    Table result(numbers_, height_, 0, false);
-    #pragma omp parallel for schedule(static)
-    for (size_t i = 0; i < result.limits.size(); ++i) {
-        int8_t const limit = before_next.limits[i];
-        result.limits[i] = can_end && edge_waste_[i] != INT8_MAX ? std::max<int>(limit, waste - edge_waste_[i]) : limit;
+inline auto WasteLimits::stored_places(int stretch_number) const -> StoredPlaces {
+    Stretch const& stretch = stretches_[stretch_number];
+    int const nr_above = stretch.first_window_row(), nr_below = height_ - stretch.end_row(), nr_window = stretch.nr_window_rows();
+    size_t const first_below  = nr_below ? numbers_.begin(nr_below, FrontPoint::STONE) : 0;
+    size_t const first_window = numbers_.begin(nr_window, FrontPoint::STONE);
+    // For a stone above a stone: the lowest one of the window and the one below it
+    size_t const nr_joined_below  = nr_below ? numbers_.count(nr_below) - first_below : 0;
+    size_t const nr_joined_window = numbers_.count(nr_window) - first_window;
+    StoredPlaces places{TablePlaces(height_), TablePlaces(height_),
+        numbers_.count(nr_above) * numbers_.count(nr_below) * numbers_.count(nr_window),
+        numbers_.count(nr_above) * nr_joined_below * nr_joined_window};
+    places.joined.add_to_start(-first_below * nr_joined_window - first_window);
+    for (int row = 0; row < height_; ++row)
+        for (FrontPoint point: {FrontPoint::OPEN, FrontPoint::LIBERTY, FrontPoint::STONE}) {
+            if (row < nr_above) {
+                size_t const added = numbers_.added(row + 1, point);
+                places.normal.set_term(row, point, added * numbers_.count(nr_below) * numbers_.count(nr_window));
+                places.joined.set_term(row, point, added * nr_joined_below * nr_joined_window);
+            } else if (row < stretch.end_row()) {
+                size_t const added = numbers_.added(row - nr_above + 1, point);
+                places.normal.set_term(row, point, added);
+                places.joined.set_term(row, point, added);
+            } else {
+                size_t const added = numbers_.added(height_ - row, point);
+                places.normal.set_term(row, point, added * numbers_.count(nr_window));
+                places.joined.set_term(row, point, added * nr_joined_window);
+            }
+        }
+    return places;
+}
+
+inline auto WasteLimits::side(int stretch_number, int first_row, int end_row, bool is_below) const -> std::vector<Side> {
+    StoredPlaces const& from = stored_[stretch_number];
+    std::vector<Side> sides(1, Side{Surroundings{0, 0, 0, false}, 0, 0, false, FrontPoint::LIBERTY});
+    // Add the rows in the direction of the window
+    for (int i = 0; i < end_row - first_row; ++i) {
+        int const row = is_below ? end_row - 1 - i : first_row + i;
+        std::vector<Side> longer;
+        for (Side const& side: sides)
+            for (FrontPoint point: {FrontPoint::OPEN, FrontPoint::LIBERTY, FrontPoint::STONE}) {
+                if (side.has_rows && is_open_next_to_stone(side.nearest, point)) continue;
+                Side next(side);
+                next.surroundings.normal_place += from.normal.term(row, point);
+                next.surroundings.joined_place += from.joined.term(row, point);
+                next.surroundings.waste_at_edge += edge_waste(point, must_cover_);
+                next.surroundings.has_stone_below = is_below && point == FrontPoint::STONE;
+                if (stretch_number) {
+                    next.to_normal += stored_[stretch_number - 1].normal.term(row, point);
+                    next.to_joined += stored_[stretch_number - 1].joined.term(row, point);
+                } else
+                    next.to_normal += stored_.back().normal.term(height_ - 1 - row, point);
+                next.has_rows = true;
+                next.nearest = point;
+                longer.push_back(next);
+            }
+        sides.swap(longer);
     }
+    // Surroundings that are calculated together must have the same point next to the
+    // window. Then order them in such a way that the results are close together
+    std::sort(sides.begin(), sides.end(), [](Side const& a, Side const& b) {
+        return a.nearest != b.nearest ? a.nearest < b.nearest : a.to_normal < b.to_normal;
+    });
+    return sides;
+}
+
+template <class GetPoint>
+WasteLimits::Surroundings WasteLimits::surroundings(int stretch_number, GetPoint const& point) const {
+    Stretch const& stretch = stretches_[stretch_number];
+    StoredPlaces const& places = stored_[stretch_number];
+    Surroundings result{0, 0, 0, false};
+    for (int row = 0; row < height_; ++row) {
+        if (row == stretch.first_window_row()) row = stretch.end_row();
+        if (row == height_) break;
+        result.normal_place += places.normal.term(row, point(row));
+        result.joined_place += places.joined.term(row, point(row));
+        result.waste_at_edge += edge_waste(point(row), must_cover_);
+    }
+    result.has_stone_below = stretch.end_row() < height_ && point(stretch.end_row()) == FrontPoint::STONE;
     return result;
 }
 
-inline void WasteLimits::calculate(BoardColumn& column, Table const& after_last, int added_reference) const {
-    calculate(column, height_ - 1, after_last, added_reference);
-    for (int nr_known = height_ - 2; nr_known >= 0; --nr_known)
-        calculate(column, nr_known, column.normal[nr_known + 1], 0);
+inline void WasteLimits::calculate(int board_column, int stretch_number, std::vector<Surroundings> const& lanes, int8_t* limits) const {
+    int const nr_columns = columns_.size();
+    BoardColumn const* const next = board_column + 1 == last_width_ ? nullptr : &columns_[(board_column + 1) % nr_columns];
+    copy_stored(columns_[board_column % nr_columns], board_column, next, stretch_number, lanes, limits);
+    Stretch const& stretch = stretches_[stretch_number];
+    for (int nr_known = stretch.nr_rows() - 1; nr_known > 0; --nr_known) calculate_before_point(stretch, nr_known, limits);
 }
 
-inline void WasteLimits::raise(int8_t* __restrict limits, int8_t const* __restrict after, size_t after_step, size_t size, int added_waste) {
-    // Lower ones become IMPOSSIBLE and higher ones NO_LIMIT
-    int8_t const lowest = IMPOSSIBLE + std::max(added_waste, 1), highest = NO_LIMIT + std::min(added_waste, -1);
-    int8_t const waste = added_waste;
-    auto raise_one = [&](int8_t& limit, int8_t next) {
-        int8_t possible = static_cast<uint8_t>(next) - static_cast<uint8_t>(waste);
-        possible = next < lowest  ? static_cast<int8_t>(IMPOSSIBLE) : possible;
-        possible = next > highest ? static_cast<int8_t>(NO_LIMIT)   : possible;
-        limit = limit > possible ? limit : possible;
-    };
-    // The compiler can do this for many limits at once, because everything fits in 8 bits
-    if (after_step == 1) for (size_t i = 0; i < size; ++i) raise_one(limits[i], after[i]);
-    else                 for (size_t i = 0; i < size; ++i) raise_one(limits[i], after[i * after_step]);
+inline void WasteLimits::calculate_stored(BoardColumn& column, int board_column, BoardColumn const* next, std::vector<Sides> const& sides) const {
+    for (int i = nr_stretches() - 1; i >= 0; --i) calculate_stored(column, board_column, next, i, sides[i]);
 }
 
-inline void WasteLimits::calculate(BoardColumn& column, int nr_known, Table const& after, int added_reference) const {
-    // All patterns with the same point above the new one and the same point at its left
-    // form a rectangle in the table. Adding an empty point or a stone leads to a
-    // rectangle of the same size in the next table, and adds the same waste for all
-    struct Rectangle {
-        Table* to;
-        size_t known, end_known, below, end_below;
-        Table const* from;
-        // The pattern in "from" for the first pattern in "to"
-        size_t from_known, from_below;
-        int waste;
-    };
-    std::vector<Rectangle> rectangles;
-    // The new point is in this row
-    int const row = nr_known;
-    int const nr_below = height_ - nr_known;
-    bool const is_last_row = row == height_ - 1;
-    Table& normal = column.normal[nr_known];
-    Table& joined = column.joined[nr_known];
-
-    std::vector<FrontPoint> const points{FrontPoint::OPEN, FrontPoint::LIBERTY, FrontPoint::STONE};
-    // The first row has no point above it. That has the same waste as an open point
-    for (FrontPoint above: row ? points : std::vector<FrontPoint>{FrontPoint::OPEN}) {
-        size_t const known     = row ? numbers_.begin(nr_known, above) : 0;
-        size_t const end_known = row ? numbers_.end(nr_known, above) : 1;
-        bool const above_stone = above == FrontPoint::STONE;
-        // A stone below an open point makes that point a liberty. The number of a pattern
-        // with an open point at the end is the number of the rest
-        size_t const known_above_stone = row && above == FrontPoint::OPEN ? numbers_.add(nr_known, FrontPoint::LIBERTY, known) : known;
-        for (FrontPoint left: points) {
-            size_t const below = numbers_.begin(nr_below, left), end_below = numbers_.end(nr_below, left);
-            size_t const rest = numbers_.first_rest(nr_below, left);
-            bool const is_loop_or_join = left == FrontPoint::STONE && above_stone;
-
-            // The new point is empty
-            if (!(must_cover_ && left == FrontPoint::OPEN)) {
-                FrontPoint const point = left == FrontPoint::STONE || above_stone ? FrontPoint::LIBERTY : FrontPoint::OPEN;
-                int const waste = is_loop_or_join + 2 * (left == FrontPoint::OPEN) - added_reference;
-                size_t const next_known = numbers_.add(nr_known + 1, point, known);
-                rectangles.push_back({&normal, known, end_known, below, end_below, &after, next_known, rest, waste});
-                if (is_loop_or_join)
-                    rectangles.push_back({&joined, known, end_known, below, end_below, &after, next_known, rest, waste});
-            }
-
-            // The new point is a stone
-            int const waste = (row == 0) + is_last_row + (left == FrontPoint::LIBERTY) + (above == FrontPoint::LIBERTY) - added_reference;
-            // See the proof in README.md: 1 for a stone that starts a chain, -1 for a
-            // stone that joins 2 chains or makes a loop
-            int const chain_waste = 1 - (left == FrontPoint::STONE) - above_stone;
-            // A solid square of 2 by 2 stones is certainly a loop
-            int const SQUARE_WASTE = 2;
-            size_t const next_known = numbers_.add(nr_known + 1, FrontPoint::STONE, known_above_stone);
-            // The new point is joined if the point at the left and the one below that
-            // are stones
-            size_t const end_not_joined = left != FrontPoint::STONE || is_last_row ? end_below :
-                below + numbers_.begin(nr_below - 1, FrontPoint::STONE) - rest;
-            auto add_stone = [&](Table& to, int added_waste) {
-                rectangles.push_back({&to, known, end_known, below, end_not_joined, &after, next_known, rest, added_waste});
-                if (end_not_joined < end_below)
-                    rectangles.push_back({&to, known, end_known, end_not_joined, end_below, &column.joined[nr_known + 1],
-                                          next_known, rest + end_not_joined - below, added_waste});
-            };
-            add_stone(normal, waste + chain_waste);
-            if (is_loop_or_join) add_stone(joined, waste + SQUARE_WASTE);
+inline void WasteLimits::calculate_stored(BoardColumn& column, int board_column, BoardColumn const* next, int stretch_number,
+                                          Sides const& sides) const {
+    Stretch const& stretch = stretches_[stretch_number];
+    bool const is_first = stretch_number == 0;
+    // Where the limits before the stretch are stored. Before the first stretch the front
+    // is stored upside down
+    StoredPlaces const& to = is_first ? stored_.back() : stored_[stretch_number - 1];
+    int8_t* const to_normal = (is_first ? column.at_start : column.normal[stretch_number - 1]).data();
+    int8_t* const to_joined = is_first ? nullptr : column.joined[stretch_number - 1].data();
+    struct Result { size_t from, to; FrontPoint top, bottom; };
+    std::vector<Result> normal, joined;
+    for (Stretch::Window const& window: stretch.windows(0)) {
+        Result result{Stretch::place(stretch.normal(0), window), to.normal.start(), window.front(), window.back()};
+        Result joined_result{0, to.joined.start(), window.front(), window.back()};
+        for (size_t i = 0; i < window.size(); ++i) {
+            int const row = stretch.first_window_row() + i;
+            result.to += to.normal.term(is_first ? height_ - 1 - row : row, window[i]);
+            joined_result.to += to.joined.term(row, window[i]);
         }
+        normal.push_back(result);
+        if (is_first || window[0] != FrontPoint::STONE || window[1] != FrontPoint::STONE) continue;
+        joined_result.from = Stretch::place(stretch.joined(0), window);
+        joined.push_back(joined_result);
     }
 
-    // The table is calculated in tiles that fit in the cache of a processor together
-    // with the limits they are made from. Every limit is raised several times
-    size_t const TILE_SIZE = 1 << 15;
-    bool const known_is_long = normal.known_step == 1;
-    size_t const size_long  = known_is_long ? normal.end_known : normal.end_below;
-    size_t const size_short = known_is_long ? normal.end_below : normal.end_known;
-    size_t const tile_long = std::min(size_long, TILE_SIZE), tile_short = TILE_SIZE / tile_long;
-    #pragma omp parallel for schedule(dynamic, 1) collapse(2)
-    for (size_t first_short = 0; first_short < size_short; first_short += tile_short)
-        for (size_t first_long = 0; first_long < size_long; first_long += tile_long) {
-            size_t const end_short = std::min(first_short + tile_short, size_short);
-            size_t const end_long  = std::min(first_long + tile_long, size_long);
-            // Calls f(known, below, length) for each series of limits next to each other
-            // that is in this tile and in this rectangle
-            auto for_each_series = [&](size_t known, size_t end_known, size_t below, size_t end_below, auto const& f) {
-                size_t const begin = std::max(first_long, known_is_long ? known : below);
-                size_t const end = std::min(end_long, known_is_long ? end_known : end_below);
-                if (begin >= end) return;
-                size_t const last = std::min(end_short, known_is_long ? end_below : end_known);
-                for (size_t i = std::max(first_short, known_is_long ? below : known); i < last; ++i)
-                    f(known_is_long ? begin : i, known_is_long ? i : begin, end - begin);
-            };
-            for (Table* table: {&normal, &joined})
-                if (table == &normal || row)
-                    for_each_series(table->first_known, table->end_known, table->first_below, table->end_below,
-                                    [&](size_t known, size_t below, size_t length) {
-                        std::fill_n(table->at(known, below), length, IMPOSSIBLE);
-                    });
-            for (Rectangle const& rectangle: rectangles) {
-                Table const& from = *rectangle.from;
-                size_t const from_step = known_is_long ? from.known_step : from.below_step;
-                for_each_series(rectangle.known, rectangle.end_known, rectangle.below, rectangle.end_below,
-                                [&](size_t known, size_t below, size_t length) {
-                    int8_t* const limits = rectangle.to->at(known, below);
-                    int8_t const* const after_limits = from.at(known - rectangle.known + rectangle.from_known,
-                                                               below - rectangle.below + rectangle.from_below);
-                    raise(limits, after_limits, from_step, length, rectangle.waste);
-                });
+    // The lanes are different at the side that has the most patterns
+    bool const are_lanes_above = sides.above.size() >= sides.below.size();
+    std::vector<Side> const& lane_sides  = are_lanes_above ? sides.above : sides.below;
+    std::vector<Side> const& other_sides = are_lanes_above ? sides.below : sides.above;
+    std::vector<size_t> begins(1, 0);
+    for (size_t i = 1; i < lane_sides.size(); ++i)
+        if (i == begins.back() + NR_LANES || lane_sides[i].nearest != lane_sides[i-1].nearest) begins.push_back(i);
+    begins.push_back(lane_sides.size());
+
+    #pragma omp parallel
+    {
+        std::vector<int8_t> limits(stretch.size() * NR_LANES);
+        std::vector<Surroundings> lanes;
+        // The results of neighbouring iterations are often next to each other in memory.
+        // So threads that do neighbouring iterations at the same time would be slow, and
+        // most of these series are long
+        #pragma omp for schedule(guided, 8) collapse(2)
+        for (size_t i = 0; i < begins.size() - 1; ++i)
+            for (size_t j = 0; j < other_sides.size(); ++j) {
+                Side const* const lane_side = &lane_sides[begins[i]];
+                Side const& other = other_sides[j];
+                size_t const nr_lanes = begins[i+1] - begins[i];
+                lanes.clear();
+                for (size_t lane = 0; lane < nr_lanes; ++lane) {
+                    Surroundings const &a = lane_side[lane].surroundings, &b = other.surroundings;
+                    lanes.push_back(Surroundings{a.normal_place + b.normal_place, a.joined_place + b.joined_place,
+                        a.waste_at_edge + b.waste_at_edge, a.has_stone_below || b.has_stone_below});
+                }
+                copy_stored(column, board_column, next, stretch_number, lanes, limits.data());
+                for (int nr_known = stretch.nr_rows() - 1; nr_known >= 0; --nr_known)
+                    calculate_before_point(stretch, nr_known, limits.data());
+
+                Side const &above = are_lanes_above ? *lane_side : other, &below = are_lanes_above ? other : *lane_side;
+                // In the old board column no open point is next to a stone
+                auto is_possible = [&](Result const& result) {
+                    return !(above.has_rows && is_open_next_to_stone(above.nearest, result.top)) &&
+                        !(below.has_rows && is_open_next_to_stone(below.nearest, result.bottom));
+                };
+                for (Result const& result: normal)
+                    if (is_possible(result))
+                        for (size_t lane = 0; lane < nr_lanes; ++lane)
+                            to_normal[result.to + lane_side[lane].to_normal + other.to_normal] = limits[result.from * NR_LANES + lane];
+                for (Result const& result: joined)
+                    if (is_possible(result))
+                        for (size_t lane = 0; lane < nr_lanes; ++lane)
+                            to_joined[result.to + lane_side[lane].to_joined + other.to_joined] = limits[result.from * NR_LANES + lane];
             }
+    }
+}
+
+inline void WasteLimits::copy_stored(BoardColumn const& column, int board_column, BoardColumn const* next, int stretch_number,
+                                     std::vector<Surroundings> const& lanes, int8_t* limits) const {
+    Stretch const& stretch = stretches_[stretch_number];
+    StoredPlaces const& places = stored_[stretch_number];
+    int const nr_known = stretch.nr_rows();
+    size_t const normal_size = stretch.normal_size(nr_known), joined_size = stretch.joined_size(nr_known);
+    int8_t* const normal = limits + stretch.normal(nr_known).start() * NR_LANES;
+    // These tables are for a stone at the end of the window. Those patterns have the
+    // highest numbers
+    size_t const first_joined = normal_size - joined_size;
+    int8_t* const joined = normal + normal_size * NR_LANES;
+    bool const is_last = stretch_number + 1 == nr_stretches();
+
+    for (size_t lane = 0; lane < lanes.size(); ++lane) {
+        Surroundings const& surroundings = lanes[lane];
+        size_t const place = places.normal.start() + surroundings.normal_place;
+        if (is_last) {
+            // The board may end here, or be wider
+            int const width = board_column + 1;
+            bool const can_end = !last_width_ || width >= first_width_;
+            int const highest_waste = can_end ? (last_width_ ? budget(width) : 0) - surroundings.waste_at_edge : -INFINITE;
+            int const added_reference = reference_waste(width) - reference_waste(board_column);
+            for (size_t i = 0; i < normal_size; ++i) {
+                int const limit = std::max<int>(next ? next->at_start[place + i] : int{IMPOSSIBLE}, highest_waste - window_edge_wastes_[i]);
+                normal[i * NR_LANES + lane] = limit == IMPOSSIBLE ? IMPOSSIBLE :
+                    limit >= NO_LIMIT ? NO_LIMIT : std::min<int>(limit + added_reference, NO_LIMIT);
+            }
+        } else {
+            int8_t const* const from = &column.normal[stretch_number][place];
+            for (size_t i = 0; i < normal_size; ++i) normal[i * NR_LANES + lane] = from[i];
         }
+        // A new stone with a stone at its left is joined if there is a stone below the
+        // one at its left
+        if (surroundings.has_stone_below) {
+            int8_t const* const from = column.joined[stretch_number].data() + places.joined.start() + surroundings.joined_place + first_joined;
+            for (size_t i = 0; i < joined_size; ++i) joined[i * NR_LANES + lane] = from[i];
+        } else
+            for (size_t i = 0; i < joined_size; ++i)
+                joined[i * NR_LANES + lane] = normal[(first_joined + i) * NR_LANES + lane];
+    }
 }
 
-inline int WasteLimits::limit(int board_column, int row, size_t known, size_t below, bool is_joined) const {
-    int const nr_known = row + 1;
-    BoardColumn const& column = columns_[last_width_ ? board_column : board_column % 3];
-    int const limit = *(is_joined ? column.joined : column.normal)[nr_known].at(known, below);
-    if (limit == NO_LIMIT) return INFINITE;
-    return limit == IMPOSSIBLE ? -INFINITE : limit + reference_waste(board_column);
-}
-
-inline int WasteLimits::limit_after_last_row(int board_column, size_t number) const {
-    int const width = board_column + 1;
-    // The board may end here, and without last width it always may be wider
-    int limit = -INFINITE;
-    if (width >= first_width_ && edge_waste_[number] != INT8_MAX)
-        limit = (last_width_ ? budget(width) : reference_waste(width)) - edge_waste_[number];
-    if (width == last_width_) return limit;
-    int const wider = columns_[last_width_ ? width : width % 3].normal[0].limits[number];
-    if (wider == NO_LIMIT) return INFINITE;
-    return wider == IMPOSSIBLE ? limit : std::max(limit, wider + reference_waste(width));
+inline void WasteLimits::calculate_before_point(Stretch const& stretch, int nr_known, int8_t* limits) {
+    // The limit before a point that adds this waste, which is at least -1. So this can't
+    // become more than NO_LIMIT. For the other side see IMPOSSIBLE
+    auto before = [](int8_t after, int8_t waste) -> int8_t {
+        return after - (after != IMPOSSIBLE && after != NO_LIMIT ? waste : 0);
+    };
+    // The compiler can do this for many lanes at once, because everything fits in 8 bits
+    for (Stretch::Dependency const& dependency: stretch.dependencies_[nr_known]) {
+        int8_t* __restrict const to = limits + static_cast<size_t>(dependency.place) * NR_LANES;
+        int8_t const* __restrict const after_stone = limits + static_cast<size_t>(dependency.after_stone) * NR_LANES;
+        int8_t const* __restrict const after_empty = limits + static_cast<size_t>(dependency.after_empty) * NR_LANES;
+        int8_t const stone_waste = dependency.stone_waste, empty_waste = dependency.empty_waste;
+        if (dependency.can_be_empty)
+            #pragma omp simd
+            for (int lane = 0; lane < NR_LANES; ++lane) {
+                int8_t const with_stone = before(after_stone[lane], stone_waste), with_empty = before(after_empty[lane], empty_waste);
+                to[lane] = with_stone > with_empty ? with_stone : with_empty;
+            }
+        else
+            #pragma omp simd
+            for (int lane = 0; lane < NR_LANES; ++lane) to[lane] = before(after_stone[lane], stone_waste);
+    }
 }
 
 #endif /* WASTE_LIMITS_HPP */
