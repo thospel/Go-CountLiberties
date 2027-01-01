@@ -59,7 +59,7 @@ class ColumnFormat {
         int const low = static_cast<int>(packed & ((static_cast<Packed>(1) << open_shift_) - 1));
         return Column{
             stones(packed),
-            static_cast<Rows>(packed >> open_shift_) & all_rows_,
+            open(packed),
             low >> chains_shift_,
             (low >> (chains_shift_ - 1) & 1) != 0,
             (low & ((1 << (chains_shift_ - 1)) - 1)) - zero_waste_
@@ -68,16 +68,16 @@ class ColumnFormat {
     int height() const { return height_; }
     Rows all_rows() const { return all_rows_; }
     Rows stones(Packed packed) const { return static_cast<Rows>(packed >> stones_shift()); }
+    Rows open(Packed packed) const { return static_cast<Rows>(packed >> open_shift_) & all_rows_; }
     int stones_shift() const { return open_shift_ + height_; }
     int open_shift() const { return open_shift_; }
     // Everything but the waste
     Packed front(Packed packed) const { return packed >> (chains_shift_ - 1); }
     Packed with_lowest_waste(Packed packed) const { return front(packed) << (chains_shift_ - 1); }
     Packed upside_down(Packed packed) const {
-        Rows const open = static_cast<Rows>(packed >> open_shift_) & all_rows_;
         return
             (static_cast<Packed>(upside_down_rows(stones(packed), height_)) << height_ |
-             upside_down_rows(open, height_)) << open_shift_ |
+             upside_down_rows(open(packed), height_)) << open_shift_ |
             (packed & ((static_cast<Packed>(1) << open_shift_) - 1));
     }
     // All columns of the parts, which become empty. The result is sorted, and keeps the
