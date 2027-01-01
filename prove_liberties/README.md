@@ -265,6 +265,19 @@ Those limits before the first point of a board column are stored for the front u
 
 Many surroundings are calculated at the same time, with a limit for each of them in the same step. Modern processors have instructions that do this in about the time of one. The results don't depend on how many there are.
 
+### Limits in 8 bits
+
+Limits are stored in 8 bits, relative to the highest waste of a wanted group on a board that ends before the present board column. -128 means that no waste is low enough, and 127 that none is too high. A limit that is too high becomes 127, which drops nothing.
+
+From width 4 up a limit is never too low, for heights from 2 to 24. Take any front after `r` points of a board column. Fill the rest of this board column with stones. In the next board column put stones in the first `r` rows, and leave the other rows empty. Then end the board. All empty points are liberties, so this is also possible with `--cover`.
+
+- The first stone of a series wastes at most 3 and every other one at most 2, with `N`, `J` and `Q` counted as above. The bottom edge adds 1, and the right edge 1 for each stone. Together that is at most `3h + 3`.
+- The highest waste of a wanted group is at most `h - 3` lower for a board that is 1 or 2 wider, and not lower at all if `h` is a multiple of 3.
+
+So a limit is at least `-(3h+3)` if `h` is a multiple of 3, and at least `-4h` for other heights. That is never below -92. The waste of one more point is at most 4, so -128 is never reached. If the board has to end after the present board column, and some open point can then not become a liberty, the front really is impossible. Otherwise filling the rest with stones is enough.
+
+For widths 1 to 3 the limits are not relative. The waste plus the number of chains minus 1 is at least -1, so a column with a limit below -1 is always dropped. A limit that doesn't fit in 8 bits is stored 256 higher, so it drops less. Only exactly -128 is not. Going back from there, at most 72 points change it by at most 1 upwards each, so the real limit is still below -1.
+
 ## Checks
 
 `test_group_search` compares the numbers with trying every group, on all boards up to 8x8 with at most 25 points. For height 1 it compares them with a formula. For heights 2 to 6 it compares all limits with those of a simple calculation that stores everything, for stretches of every length. On larger boards it checks that the numbers stay the same if the board is turned, and also if the limits are higher, so that fewer columns are dropped. For heights 1 to 13 it checks that the general rule gives as many liberties as the formula, up to width 60. On some small boards it checks that choosing a random group many times finds every best group about equally often.
@@ -564,7 +577,7 @@ So `t` or `t'` is more than `n/2`. Turn H if necessary, so that `t >= t'`. Then 
 2. for every `c <= d` the first `c` board columns of the turned H are within the limit;
 3. if `d > 0`: `p(t) >= X+1`.
 
-Within the limit also means that `2a + 2 - r <= X`, because there is at least 1 chain.
+Within the limit also means that `2a + 2 - r <= X`. If there is at least 1 chain that follows from `p(c) <= X`. By lemma 9 there can only be no chain if `c = 1` and the first board column has no stones. Then `2a + 2 - r` is 0, and `X` is at least 1.
 
 ### Covered columns
 

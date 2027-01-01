@@ -297,6 +297,17 @@ static void test_height_1() {
               board_name(1, width, false) + " has a wrong number of groups");
 }
 
+// The waste of these boards is much higher than the height
+static void test_very_wide_boards() {
+    int const WIDTH = 30000;
+    for (int height: {1, 2, 4}) {
+        GroupSearch search(height, LAST_NARROW_WIDTH + 1, WasteLimits::EVERY_WIDTH, 0, false);
+        while (search.width() < WIDTH) search.add_board_column();
+        check(search.best_groups(WIDTH).liberties == formula_liberties(height, WIDTH),
+              board_name(height, WIDTH, false) + " differs from the formula");
+    }
+}
+
 // Every best group must be found, and about equally often
 static void test_random_groups() {
     int const PER_GROUP = 100;
@@ -350,6 +361,7 @@ int main() {
     test_higher_limits_on_a_large_board();
     test_general_rule();
     test_height_1();
+    test_very_wide_boards();
     test_random_groups();
     test_random_groups_on_larger_boards();
     if (nr_failed) printf("%d tests failed\n", nr_failed);
