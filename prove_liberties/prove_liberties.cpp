@@ -6,6 +6,7 @@
 // file. Words like column, front, waste, limit and budget are explained there.
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <climits>
 #include <cstdint>
@@ -47,9 +48,9 @@ class Prover {
     // Shows a group with as many liberties as the formula. Needs finds_equal
     bool show_equal(int width);
     // Use after run() found something that beats the formula: shows the best
-    // group that really does, on the first width that has one. This width is
+    // group that really does, on the first width that has one. These widths are
     // tried first
-    void show_better(int width);
+    void show_better(WidthRange widths);
 
     // The narrowest board that is covered: two halves without a board column
     // between them
@@ -695,8 +696,8 @@ bool Prover<Packed>::show_equal(int width) {
 }
 
 template <class Packed>
-void Prover<Packed>::show_better(int width) {
-    std::stable_partition(better_widths_.begin(), better_widths_.end(), [&](int better) { return better == width; });
+void Prover<Packed>::show_better(WidthRange widths) {
+    std::stable_partition(better_widths_.begin(), better_widths_.end(), [&](int better) { return widths.has(better); });
     for (int better_width: better_widths_) {
         Stones best;
         int waste = 0;
@@ -741,11 +742,11 @@ static void stop_out_of_memory() {
 
 static void usage(FILE* file) {
     fprintf(file,
-            "Usage: prove_liberties [--threads <threads>] [--solution [--width <width>]] [--equal]\n"
+            "Usage: prove_liberties [--threads <threads>] [--solution [--width <widths>]] [--equal]\n"
             "                       [--only_multiples_of_3] [--less_memory]\n"
             "                       [--list_directory <directory>] [--quiet] <height> ...\n"
             "       prove_liberties --count [--cover] [--solution] [--recurrence]\n"
-            "                       [--width <width>] [--threads <threads>] [--quiet]\n"
+            "                       [--width <widths>] [--threads <threads>] [--quiet]\n"
             "                       <height> ...\n"
             "\n"
             "Without --count the program proves for each height that no group has more\n"
@@ -761,8 +762,10 @@ static void usage(FILE* file) {
             "                 that is as wide as it is high. If something seems to beat the\n"
             "                 formula: check if it really is one group, and show that instead.\n"
             "                 Needs more time and memory\n"
-            "  --width <width>\n"
-            "                 Show the group of --solution on a board of this width\n"
+            "  --width <widths>\n"
+            "                 With --solution: show a group for each of these widths. With --count:\n"
+            "                 give the results up to these widths. Either a single width such as 20,\n"
+            "                 or a range that you can write as 20..23, 20:23 or 20-23\n"
             "  --only_multiples_of_3\n"
             "                 For heights that are not a multiple of 3: only do widths that are a\n"
             "                 multiple of 3\n"
@@ -779,9 +782,9 @@ static void usage(FILE* file) {
             "                 separately. This does not assume that the formula is right. It\n"
             "                 continues until the board is square and there is a rule for the\n"
             "                 number of liberties on every wider board. The height must be from 1\n"
-            "                 to 24. With --width it stops after that width. With --solution it\n"
-            "                 also shows a random one of the groups with the most liberties. Each\n"
-            "                 of them has the same chance\n"
+            "                 to 24. With --width it stops after the last of these widths. With\n"
+            "                 --solution it also shows a random one of the groups with the most\n"
+            "                 liberties. Each of them has the same chance\n"
             "  --cover        With --count: only use groups that cover the board, so every empty\n"
             "                 point is a liberty\n"
             "  --recurrence   With --count: also show how the number of groups with the most\n"
@@ -795,41 +798,46 @@ static void usage(FILE* file) {
             "  --help, -h     Show this text\n");
 }
 
-// Shows a group if solution_width is not 0. False if something is not as expected
+// Shows a group for each width in solution_widths. False if something is not as expected
 template <class Packed>
-static bool prove(int height, bool finds_equal, bool is_quiet, int solution_width) {
+static bool prove(int height, bool finds_equal, bool is_quiet, WidthRange solution_widths) {
     {
         Prover<Packed> prover(height, finds_equal, is_quiet);
         bool const is_expected = prover.run();
-        if (!solution_width) {
+        if (!solution_widths.is_given()) {
             if (!is_expected && !finds_equal)
                 printf("To check if it really is one group use: prove_liberties --solution %d\n", height);
             return is_expected;
         }
         if (!is_expected) {
-            prover.show_better(solution_width);
+            prover.show_better(solution_widths);
             return false;
         }
     }
     // Free the memory of the proof first
     fflush(stdout);
-    return Prover<Packed>(height, true, is_quiet).show_equal(solution_width);
+    bool is_shown = true;
+    for (int width = solution_widths.first; width <= solution_widths.last; ++width) {
+        is_shown &= Prover<Packed>(height, true, is_quiet).show_equal(width);
+        fflush(stdout);
+    }
+    return is_shown;
 }
 
 // For heights that are not a multiple of 3
 struct OtherHeightsOptions {
     bool finds_equal, uses_less_memory, only_multiples_of_3, is_quiet;
-    // 0: don't show a group
-    int solution_width;
+    // Show a group for each of these widths
+    WidthRange solution_widths;
     std::string list_directory;
 };
 
 // Looks for a real group on this board, first with a low limit since that is fast.
 // The last one is the limit of the proof
 template <class Packed>
-static bool show_group(int height, bool finds_equal, OtherHeightsOptions const& options) {
+static bool show_group(int height, int width, bool finds_equal, OtherHeightsOptions const& options) {
     typedef RelativeProver<Packed> Used;
-    int const width = options.solution_width, budget = Used::budget(height, width, finds_equal);
+    int const budget = Used::budget(height, width, finds_equal);
     for (int limit = budget - 3; limit <= budget + 2; ++limit)
         // It can stop after a portion of the right parts, so less memory is also faster
         if (Used(height, Used::cut_in_middle(width, finds_equal, limit),
@@ -848,21 +856,27 @@ static bool prove_other_height(int height, OtherHeightsOptions const& options) {
         is_expected &= Used(height, search, options.uses_less_memory, options.is_quiet, options.list_directory).run();
         fflush(stdout);
     }
-    if (!options.solution_width) {
+    if (!options.solution_widths.is_given()) {
         if (!is_expected && !options.finds_equal)
             printf("To look for a real group on a board use: prove_liberties --solution --width <width> %d\n", height);
         return is_expected;
     }
-    if (is_expected) {
-        if (show_group<Packed>(height, true, options)) return true;
-        printf("Height %2d: PROGRAM ERROR, does not find a group with as many liberties as the formula for width %d\n",
-               height, options.solution_width);
-    } else if (show_group<Packed>(height, false, options))
-        printf("The formula is WRONG for %dx%d. The group above has more liberties\n", options.solution_width, height);
-    else
-        printf("Did not find a real group that beats the formula on %dx%d. That does not prove that there is none\n",
-               options.solution_width, height);
-    return false;
+    bool is_shown = true;
+    for (int width = options.solution_widths.first; width <= options.solution_widths.last; ++width) {
+        bool const finds_group = show_group<Packed>(height, width, is_expected, options);
+        is_shown &= finds_group;
+        if (is_expected) {
+            if (!finds_group)
+                printf("Height %2d: PROGRAM ERROR, does not find a group with as many liberties as the formula for width %d\n",
+                       height, width);
+        } else if (finds_group)
+            printf("The formula is WRONG for %dx%d. The group above has more liberties\n", width, height);
+        else
+            printf("Did not find a real group that beats the formula on %dx%d. That does not prove that there is none\n",
+                   width, height);
+        fflush(stdout);
+    }
+    return is_expected && is_shown;
 }
 
 // Threads that wait for others normally keep a processor busy. If another program
@@ -901,12 +915,73 @@ static int count_groups(CountOptions const& options, char** first_height, char**
     return is_formula_right ? 0 : 1;
 }
 
+// A single width, or a range such as 20..23, 20:23 or 20-23. False if the text is something else
+static bool read_widths(char const* text, WidthRange& widths) {
+    auto read_width = [&](int& width) {
+        // strtol() also accepts spaces and a sign
+        if (!isdigit(static_cast<unsigned char>(*text))) return false;
+        char* end;
+        long const number = strtol(text, &end, 10);
+        text = end;
+        width = static_cast<int>(std::min(number, 1000001L));
+        return width >= 1 && width <= 1000000;
+    };
+    if (!read_width(widths.first)) return false;
+    widths.last = widths.first;
+    if (!*text) return true;
+    if (text[0] == '.' && text[1] == '.') text += 2;
+    else if (*text == ':' || *text == '-') ++text;
+    else return false;
+    return read_width(widths.last) && !*text && widths.first <= widths.last;
+}
+
+// Can the program without --count show a group for each of these widths? Explains it if not
+static bool can_show_groups(int height, WidthRange widths, bool only_multiples_of_3) {
+    for (int width = widths.first; width <= widths.last; ++width) {
+        bool const is_multiple_of_3 = width % 3 == 0;
+        if (height % 3 == 0) {
+            int const first_width = Prover<uint64_t>::first_width(height);
+            if (width >= first_width) continue;
+            fprintf(stderr, "For height %d the width must be at least %d", height, first_width);
+        } else {
+            if (is_multiple_of_3 ? width >= 6 : width >= height && !only_multiples_of_3) continue;
+            fprintf(stderr, "Width %d is not included for height %d", width, height);
+        }
+        if (width >= 6 && width < height && (height % 3 || is_multiple_of_3))
+            fprintf(stderr, ". Turn the board: use --width %d %d", height, width);
+        fprintf(stderr, "\n");
+        return false;
+    }
+    return true;
+}
+
+// Can the program without --count do this height? Explains it if not
+static bool is_possible_height(char const* text, bool needs_equal) {
+    char* end;
+    long const height = strtol(text, &end, 10);
+    if (*end || height < 6) {
+        fprintf(stderr, "Height '%s' is not a number from 6 up. With --count it can be from 1 to %d\n",
+                text, int{ChainColumn::MOST_ROWS});
+        return false;
+    }
+    if (height % 3 && height < RelativeProver<uint64_t>::first_height()) {
+        fprintf(stderr, "Heights that are not a multiple of 3 must be at least %d\n", RelativeProver<uint64_t>::first_height());
+        return false;
+    }
+    // More rows do not fit in 128 bits
+    if (height > INT_MAX || (height % 3 ? ColumnFormat<unsigned __int128>::nr_bits_needed(height) > 128 :
+                          height > 57 || Prover<unsigned __int128>::nr_bits_needed(height, needs_equal) > 128)) {
+        fprintf(stderr, "Height %ld is too high\n", height);
+        return false;
+    }
+    return true;
+}
+
 int main(int argc, char** argv) {
     let_waiting_threads_sleep(argv);
     int counts_groups = 0, must_cover = 0, shows_recurrence = 0, has_list_directory = 0;
     int finds_equal = 0, is_quiet = 0, shows_solution = 0, uses_less_memory = 0, only_multiples_of_3 = 0;
-    // 0 is the same as the height
-    long solution_width = 0;
+    WidthRange asked_widths;
     std::string list_directory = ".";
     option const options[] = {
         { "threads",  required_argument, nullptr, 't' },
@@ -944,13 +1019,9 @@ int main(int argc, char** argv) {
             list_directory = optarg;
             has_list_directory = 1;
         }
-        if (letter == 'w') {
-            char* end;
-            solution_width = strtol(optarg, &end, 10);
-            if (*end || solution_width < 1 || solution_width > 1000000) {
-                fprintf(stderr, "Width '%s' is not a number from 1 to 1000000\n", optarg);
-                return 2;
-            }
+        if (letter == 'w' && !read_widths(optarg, asked_widths)) {
+            fprintf(stderr, "Width '%s' is not a number from 1 to 1000000 or a range such as 20..23, with the lowest width first\n", optarg);
+            return 2;
         }
     }
     if (counts_groups && (only_multiples_of_3 || uses_less_memory || finds_equal || has_list_directory)) {
@@ -966,7 +1037,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "--recurrence only works together with --count\n");
         return 2;
     }
-    if (!counts_groups && solution_width && !shows_solution) {
+    if (!counts_groups && asked_widths.is_given() && !shows_solution) {
         fprintf(stderr, "--width only works together with --solution or --count\n");
         return 2;
     }
@@ -984,72 +1055,44 @@ int main(int argc, char** argv) {
     mallopt(M_MMAP_THRESHOLD, 256 << 10);
     mallopt(M_TRIM_THRESHOLD, 256 << 10);
     if (counts_groups)
-        return count_groups(CountOptions{static_cast<int>(solution_width), shows_solution != 0,
+        return count_groups(CountOptions{asked_widths, shows_solution != 0,
                                          must_cover != 0, is_quiet != 0, shows_recurrence != 0},
                             argv + optind, argv + argc);
+    // Check everything before the first height starts
+    std::vector<std::pair<int, WidthRange>> boards;
+    for (int i = optind; i < argc; ++i) {
+        if (!is_possible_height(argv[i], finds_equal || shows_solution)) return 2;
+        int const height = atoi(argv[i]);
+        WidthRange solution_widths;
+        if (shows_solution) {
+            int const width = only_multiples_of_3 ? (height + 2) / 3 * 3 : height;
+            solution_widths = asked_widths.is_given() ? asked_widths : WidthRange{width, width};
+            if (!can_show_groups(height, solution_widths, only_multiples_of_3)) return 2;
+        }
+        boards.emplace_back(height, solution_widths);
+    }
     if (!is_quiet)
         printf("git revision %s, parent %s\n"
                "Looks for a left and a right part of a board that together %s the formula. "
                "A column is one way such a part can end:\n",
                current_revision, parent_revision, finds_equal ? "have as many liberties as" : "beat");
     bool is_proven = true;
-    for (int i = optind; i < argc; ++i) {
-        char* end;
-        long height = strtol(argv[i], &end, 10);
-        if (*end || height < 6) {
-            fprintf(stderr, "Height '%s' is not a number from 6 up. With --count it can be from 1 to %d\n",
-                    argv[i], int{ChainColumn::MOST_ROWS});
-            return 2;
-        }
+    for (auto const& board: boards) {
+        int const height = board.first;
         if (height % 3) {
-            if (height < RelativeProver<uint64_t>::first_height()) {
-                fprintf(stderr, "Heights that are not a multiple of 3 must be at least %d\n",
-                        RelativeProver<uint64_t>::first_height());
-                return 2;
-            }
-            // More rows do not fit in 128 bits
-            if (ColumnFormat<unsigned __int128>::nr_bits_needed(height) > 128) {
-                fprintf(stderr, "Height %ld is too high\n", height);
-                return 2;
-            }
-            int width = 0;
-            if (shows_solution) {
-                width = solution_width ? solution_width : only_multiples_of_3 ? height + 3 - height % 3 : height;
-                if (width % 3 ? width < height || only_multiples_of_3 : width < 6) {
-                    fprintf(stderr, "Width %d is not included for height %ld", width, height);
-                    if (width >= 6 && width < height) fprintf(stderr, ". Turn the board: use --width %ld %d", height, width);
-                    fprintf(stderr, "\n");
-                    return 2;
-                }
-            }
             OtherHeightsOptions const other_options{
-                finds_equal != 0, uses_less_memory != 0, only_multiples_of_3 != 0, is_quiet != 0, width, list_directory};
+                finds_equal != 0, uses_less_memory != 0, only_multiples_of_3 != 0, is_quiet != 0, board.second, list_directory};
             is_proven &= ColumnFormat<uint64_t>::nr_bits_needed(height) <= 64 ?
                 prove_other_height<uint64_t>(height, other_options) :
                 prove_other_height<unsigned __int128>(height, other_options);
             fflush(stdout);
             continue;
         }
-        int const width = solution_width ? solution_width : height;
-        int const first_width = Prover<uint64_t>::first_width(height);
-        if (width < first_width) {
-            fprintf(stderr, "For height %ld the width must be at least %d", height, first_width);
-            if (width % 3 == 0 && width >= 6)
-                fprintf(stderr, ". Turn the board: use --width %ld %d", height, width);
-            fprintf(stderr, "\n");
-            return 2;
-        }
-        // More rows do not fit in 128 bits
-        bool const needs_equal = finds_equal || shows_solution;
-        if (height > 57 || Prover<unsigned __int128>::nr_bits_needed(height, needs_equal) > 128) {
-            fprintf(stderr, "Height %ld is too high\n", height);
-            return 2;
-        }
         warn_if_low_memory(height);
         // Columns of 64 bits are faster and need half the memory
-        is_proven &= Prover<uint64_t>::nr_bits_needed(height, needs_equal) <= 64 ?
-            prove<uint64_t>(height, finds_equal, is_quiet, shows_solution ? width : 0) :
-            prove<unsigned __int128>(height, finds_equal, is_quiet, shows_solution ? width : 0);
+        is_proven &= Prover<uint64_t>::nr_bits_needed(height, finds_equal || shows_solution) <= 64 ?
+            prove<uint64_t>(height, finds_equal, is_quiet, board.second) :
+            prove<unsigned __int128>(height, finds_equal, is_quiet, board.second);
     }
     return is_proven ? 0 : 1;
 }

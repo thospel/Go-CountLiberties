@@ -72,10 +72,11 @@ For the heights in the table above this one long lists of columns are stored in 
 
 By default the program uses all processors. `--threads` leaves some for other programs. On a computer that does nothing else `OMP_WAIT_POLICY=active ./prove_liberties ...` can be a few percent faster, but it is more than 10 times slower if other programs also use the processors.
 
-`--solution` also shows a group with as many liberties as the formula, on the square board. `--width` chooses another width, with the same lower limit as the proof:
+`--solution` also shows a group with as many liberties as the formula, on the square board. `--width` chooses another width, with the same lower limit as the proof. It can also be a range of widths, which you can write as `28..30`, `28:30` or `28-30`. Then the program shows a group for each of them:
 
     ./prove_liberties --solution 27
     ./prove_liberties --solution --width 28 30
+    ./prove_liberties --solution --width 28..30 30
     ./prove_liberties --solution --only_multiples_of_3 --width 33 31
 
 | board | proof and solution | memory |
@@ -155,8 +156,8 @@ For width 1, 2, 3 and so on it gives the highest number of liberties and the num
 
 It can be combined with
 
-- `--width` to stop after that width;
-- `--solution` to also show a random one of the best groups, on the square board or with the width of `--width`. Each of them has the same chance;
+- `--width` to choose the widths you want results for: a single one such as `20`, or a range such as `20..23` (or `20:23` or `20-23`). The program stops after the last one. The lines for narrower boards show its progress. With `--quiet` they are left out;
+- `--solution` to also show a random one of the best groups, on the square board or for each of the widths of `--width`. Each of them has the same chance;
 - `--cover` to only use groups that *cover* the board: every empty point is a liberty;
 - `--recurrence` to also show how the number of best groups goes on for wider boards. See [Recurrences for the number of best groups](#recurrences-for-the-number-of-best-groups).
 

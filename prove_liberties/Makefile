@@ -70,11 +70,16 @@ test: prove_liberties test_small_boards test_group_search check_proofs check_sin
 	./prove_liberties --quiet --equal 7 8 10 11 13 14
 	./prove_liberties --quiet --equal --less_memory 8 10 17
 	./prove_liberties --quiet --solution 18
-	./prove_liberties --quiet --solution --width 22 24
+	./prove_liberties --quiet --solution --width 22..24 24
 	./prove_liberties --quiet --solution 7 8 10 11 13 14 16 17
 	./prove_liberties --quiet --only_multiples_of_3 --solution --width 27 31
+	./prove_liberties --quiet --solution --width 10-12 10 12
+	# Impossible widths must be refused before anything is done
+	! ./prove_liberties --quiet --solution --width 12..10 10 2>/dev/null
+	! ./prove_liberties --quiet --solution --width 20..23 18 24 2>/dev/null
 	./prove_liberties --count --quiet 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17
 	./prove_liberties --count --quiet --cover --solution --width 15 17
+	./prove_liberties --count --quiet --solution --width 1:8 5 7
 	./prove_liberties --count --quiet --recurrence --solution 9 12
 	./prove_liberties --count --quiet --recurrence --cover --solution --width 15 14
 

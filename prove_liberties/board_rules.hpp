@@ -29,6 +29,16 @@ inline int count_rows(Rows rows) { return __builtin_popcountll(rows); }
 inline int count_runs(Rows stones) { return count_rows(stones & ~(stones << 1)); }
 inline int bits_needed(unsigned highest) { return 32 - __builtin_clz(highest); }
 
+// The widths that the user asks for, from the first one to the last one
+struct WidthRange {
+    int first = 0, last = 0;
+
+    WidthRange() {}
+    WidthRange(int first_width, int last_width) : first{first_width}, last{last_width} {}
+    bool is_given() const { return last > 0; }
+    bool has(int width) const { return first <= width && width <= last; }
+};
+
 inline double seconds() {
     return std::chrono::duration<double>
         (std::chrono::steady_clock::now().time_since_epoch()).count();
