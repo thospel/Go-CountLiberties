@@ -25,13 +25,33 @@ The first command downloads a compiled Mathlib, which needs about 7.5 GB of disk
 
 ## How Lean describes the proof
 
-In the Lean files the vertices are called *points*, the vertices in the set are called *stones*, and a set of stones on a grid of a fixed size is called a *board* (all after the game of Go). A point is *covered* if it is dominated. The point `(x, y)` lies in column `x`, which runs from 1 to `m`, and in row `y`, which runs from 1 to `n`, where row 1 is the lowest row. A connected dominating set is abbreviated to CDS, and a CDS of minimum size to MCDS.
+In the Lean files the vertices are called *points*, the vertices in the set are called *stones*, and a set of stones on a grid of a fixed size is called a *board* (all after the game of Go). A point is *covered* if it is dominated. The point `(x, y)` lies in column `x`, which runs from 1 to `m`, and in row `y`, which runs from 1 to `n`, where row 1 is the lowest row. This is the numbering of the whole grid, but most of the Lean proof uses another numbering, which is explained below. A connected dominating set is abbreviated to CDS, and a CDS of minimum size to MCDS.
 
 The words *routine*, *regular*, *irregular*, *connector*, *pre-connector* and *dominator* come from the paper. The routine makes an MCDS regular: one stone at a time, it fills row 2, column 2, and then other rows and columns at a distance of 3. *Lemma A* of REPAIRS.md makes the filled part of a row one stone longer without increasing the number of stones, and *lemma B* is the lower bound.
 
 Rows and columns that are full never change again. Lean therefore takes them off the grid, together with everything below them or to the left of them, and renumbers the rest so that the last full row becomes row 0 and the last full column becomes column 0. Since the routine fills every third row, the next row to fill is then always row 3.
 
-In Lean the *base* is a set of points: row 0, column 0 if there is a full column, and the filled part of row 3. (In REPAIRS.md the base also contains the regular stones further away, but here these are no longer in the grid.) The stones of the base are not counted. Lemma A changes only the other stones, and each of these must be connected to the base.
+For example, suppose that row 2, column 2 and row 5 are full, and that row 8 is being filled. Here "full" means that the line is filled as far as the routine fills it: column 2 starts at row 2, and row 5 starts at column 2. Then row 5 becomes row 0, row 6 becomes row 1, and row 8 becomes row 3. In the same way column 2 becomes column 0, and column 3 becomes column 1. In this picture `#` is a stone, `.` is empty, and `*` can be either:
+
+```
+whole grid        what is left, with the new numbers
+
+9  .#*****        4  #*****
+8  .###***        3  ###***
+7  .#*****        2  #*****
+6  .#*****        1  #*****
+5  .######        0  ######
+4  .#.....
+3  .#.....           012345
+2  #######
+1  .......
+
+   1234567
+```
+
+The points of the grid that is left still have `x` and `y` from 1. Row 0 and column 0 are the full row and the full column next to it.
+
+In this new numbering the *base* is a set of points: row 0, column 0 if there is a full column, and the filled part of row 3. (In REPAIRS.md the base also contains the regular stones further away, but here these are no longer in the grid.) The stones of the base are not counted. Lemma A changes only the other stones, and each of these must be connected to the base.
 
 As a result, lemma A has to be proven only for row 3 above a full row 0. This one lemma is then enough for all rows and, by symmetry, for all columns.
 
