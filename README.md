@@ -51,6 +51,10 @@ To also see a group with the highest number of liberties, on the square board or
     ./prove_liberties --count --solution --width 20 19
     ./prove_liberties --count --solution --width 20..23 19
 
+The number of groups is also calculated for boards that are much wider than high:
+
+    ./prove_liberties --count --width 998..1000 7
+
 To also see how the number of groups goes on for every wider board, as a [recurrence](prove_liberties/README.md#recurrences-for-the-number-of-best-groups):
 
     ./prove_liberties --count --recurrence 7

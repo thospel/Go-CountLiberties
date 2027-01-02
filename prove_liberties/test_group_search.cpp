@@ -288,8 +288,9 @@ static void test_general_rule() {
         }
 }
 
-// The recurrences must give the numbers that the search finds on wide boards, also after
-// starting to repeat at any of the 3 remainders after division of the width by 3
+// The recurrences and adding counts must give the numbers that the search finds on wide
+// boards, also after starting to repeat at any of the 3 remainders after division of the
+// width by 3
 static void test_recurrences() {
     for (bool must_cover: {false, true})
         for (int height = 1; height <= 11; ++height) {
@@ -304,6 +305,10 @@ static void test_recurrences() {
                 for (int i = 0; i < nr_more; ++i) wide.add_board_column();
                 ColumnSteps const steps = wide.add_repeating_board_columns();
                 CountRecurrences const recurrences(steps, std::vector<BigNumber>(counts.begin(), counts.begin() + steps.width));
+                check(recurrences.counts(1, last_width) == counts, name + " has recurrences that give a wrong number of groups");
+                check(counts_by_adding(steps, steps.width, last_width) ==
+                      std::vector<BigNumber>(counts.begin() + steps.width - 1, counts.end()),
+                      name + " gets a wrong number of groups by adding counts");
                 int nr_compared = 0;
                 std::vector<bool> has_rule(last_width + 1, false);
                 for (CountRule const& rule: recurrences.rules()) {
@@ -342,10 +347,15 @@ static void test_big_numbers() {
         bool const is_right = BigNumber(a) + b == big(static_cast<__int128>(a) + b) && BigNumber(a) - b == big(static_cast<__int128>(a) - b) &&
             BigNumber(a) * b == big(product) && BigNumber(a).to_string() == std::to_string(a) &&
             big(product).modulo(divisor) == static_cast<uint64_t>((product % divisor + divisor) % divisor) &&
+            big(product).to_string() == (product < 0 ? "-" : "") + to_string(static_cast<GroupCount>(product < 0 ? -product : product)) &&
             (big(product) * big(product) - 1) == (big(product) + 1) * (big(product) - 1);
         check(is_right, "Calculating with " + std::to_string(a) + " and " + std::to_string(b) + " is wrong");
         if (!is_right) return;
     }
+    BigNumber power(1);
+    for (int i = 0; i <= 100; ++i, power = power * 10)
+        check(power.to_string() == "1" + std::string(i, '0') && (-power).to_string() == "-" + power.to_string(),
+              "10 to the power " + std::to_string(i) + " has wrong digits");
 }
 
 // On a board of height 1 the best groups are series of width - 2 or fewer stones that

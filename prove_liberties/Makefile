@@ -80,6 +80,10 @@ test: prove_liberties test_small_boards test_group_search check_proofs check_sin
 	./prove_liberties --count --quiet 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17
 	./prove_liberties --count --quiet --cover --solution --width 15 17
 	./prove_liberties --count --quiet --solution --width 1:8 5 7
+	# The same numbers as in README.md: with a search, by adding counts and with a recurrence
+	./prove_liberties --count --quiet --solution --width 37 7 | grep ' 344964276 groups'
+	./prove_liberties --count --quiet --width 36..37 7 | grep ' 344964276 groups'
+	./prove_liberties --count --quiet --width 999..1000 6 | grep ' 1016 groups'
 	./prove_liberties --count --quiet --recurrence --solution 9 12
 	./prove_liberties --count --quiet --recurrence --cover --solution --width 15 14
 

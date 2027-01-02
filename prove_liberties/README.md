@@ -156,7 +156,7 @@ For width 1, 2, 3 and so on it gives the highest number of liberties and the num
 
 It can be combined with
 
-- `--width` to choose the widths you want results for: a single one such as `20`, or a range such as `20..23` (or `20:23` or `20-23`). The program stops after the last one. The lines for narrower boards show its progress. With `--quiet` they are left out;
+- `--width` to choose the widths you want results for: a single one such as `20`, or a range such as `20..23` (or `20:23` or `20-23`). The program stops after the last one. The lines for narrower boards show its progress. With `--quiet` they are left out. For widths that are far away see [Wide boards](#wide-boards);
 - `--solution` to also show a random one of the best groups, on the square board or for each of the widths of `--width`. Each of them has the same chance;
 - `--cover` to only use groups that *cover* the board: every empty point is a liberty;
 - `--recurrence` to also show how the number of best groups goes on for wider boards. See [Recurrences for the number of best groups](#recurrences-for-the-number-of-best-groups).
@@ -280,6 +280,27 @@ So a limit is at least `-(3h+3)` if `h` is a multiple of 3, and at least `-4h` f
 
 For widths 1 to 3 the limits are not relative. The waste plus the number of chains minus 1 is at least -1, so a column with a limit below -1 is always dropped. A limit that doesn't fit in 8 bits is stored 256 higher, so it drops less. Only exactly -128 is not. Going back from there, at most 72 points change it by at most 1 upwards each, so the real limit is still below -1.
 
+### Wide boards
+
+When the columns repeat, the search would only find the same columns again every 3 board columns. Only the numbers of ways to get them change. From there on the program uses the fastest way to get to the last width of `--width`:
+
+- *For at most 10 more board columns* it searches on.
+- *For more board columns* it searches 3 more, and stores which columns follow from each column. For wider boards it only adds the counts.
+- *For more than 500 board columns*, or with `--recurrence`, it stores the same, and then finds a [recurrence](#recurrences-for-the-number-of-best-groups) that gives the numbers.
+
+Every width that is searched gets a line. If the search stops earlier than the last width, the other lines are only for the widths you asked for. This is the end of the output for height 7 and widths 36 and 37:
+
+    $ ./prove_liberties --count --width 36..37 7
+    ...
+     width 11:  46,                                  165400 groups (   0.0 s,        56 columns,     5540 KiB)
+     width 12:  52,                                      18 groups (   0.0 s,        92 columns,     5540 KiB)
+      General rule for width >= 4: 16 [+4 +6 +3] (4 * 0.0s user, 0.0s real)
+      The columns repeat every 3 board columns. For wider boards only the counts are added (4 * 0.0s user, 0.0s real):
+     width 36: 156,                                      18 groups
+     width 37: 159,                               344964276 groups
+
+The search uses counts of 128 bits, and the program stops with an error if they become higher. Adding counts and the recurrence use numbers of any size. `--solution` needs the columns of every width, so it always searches on.
+
 ## Recurrences for the number of best groups
 
 On most boards the number of best groups keeps growing with the width, without a simple pattern in the steps. But it always follows from the numbers for a few narrower boards. With `--recurrence` the program finds out how, and proves it for every wider board. For height 6 this comes after the normal output:
@@ -353,6 +374,7 @@ It is not valid for width 6, which has 44 best groups instead of 22.
 ### Finding and proving a recurrence
 
 1. *Repeating steps.* When the columns repeat, as in [the general rule](#the-limits), the program adds 3 more board columns. For each column before each added point it stores which 2 columns an empty point and a stone give, if these are not dropped. The same steps are right for every later board column. So from here on the numbers of ways only have to be added, and the limits are not needed. The next parts are done for each remainder of the width after division by 3.
+   This is also how the program gets the numbers for [wide boards](#wide-boards) without a recurrence, after the merging of the next step.
 2. *Merging.* Columns that can be completed to a best group in equally many ways, for every number of board columns that is still added, can be counted together. To find them, start where the boards end, with 2 sorts of columns: those that are the end of a best group and those that are not. Go back point by point. Two columns get the same number if the 2 columns after them have the same numbers, and if they are both or both not the end of a best group. Columns that never lead to a best group get number 0 and are left out. Repeat all steps until there are as many different numbers as the time before. Each round only splits sets of columns that had the same number, so then it would never change again.
 3. *A recurrence for all merged columns.* The program adds 3 board columns many times, and every time takes the same random combination of the counts of all merged columns. The method of Berlekamp and Massey finds the shortest recurrence of these combinations. It is done modulo several primes near `2^62`, which together give the coefficients. Then the program calculates the error of this recurrence for the first counts of every merged column. If all errors are 0, this proves the recurrence for these columns on all wider boards, because adding board columns to errors of 0 gives errors of 0. The random numbers and the primes only help to find the recurrence. If they give a wrong one, it fails this check.
 4. *The number of best groups* is the sum of some of these counts, so it obeys the same recurrence. Usually a shorter one is enough, which is found in the same way. Its errors are sums of numbers of best groups, so they obey the recurrence of step 3. Let that one use `L` earlier numbers. If `L` errors in a row are 0, then all later ones are 0 too. After that the program goes back to the first width from which all errors are 0, also among the widths before the columns repeat.
@@ -370,7 +392,7 @@ The product over all `j` that have the same greatest common divisor with `2(m+1)
 
 ## Checks
 
-`test_group_search` compares the numbers with trying every group, on all boards up to 8x8 with at most 25 points. For height 1 it compares them with a formula. For heights 2 to 6 it compares all limits with those of a simple calculation that stores everything, for stretches of every length. On larger boards it checks that the numbers stay the same if the board is turned, and also if the limits are higher, so that fewer columns are dropped. For heights 1 to 13 it checks that the general rule gives as many liberties as the formula, up to width 60. For heights 1 to 11 it compares the recurrences with counting on boards up to 60 to 98 wide, and checks that none could start earlier. On some small boards it checks that choosing a random group many times finds every best group about equally often.
+`test_group_search` compares the numbers with trying every group, on all boards up to 8x8 with at most 25 points. For height 1 it compares them with a formula. For heights 2 to 6 it compares all limits with those of a simple calculation that stores everything, for stretches of every length. On larger boards it checks that the numbers stay the same if the board is turned, and also if the limits are higher, so that fewer columns are dropped. For heights 1 to 13 it checks that the general rule gives as many liberties as the formula, up to width 60. For heights 1 to 11 it compares the recurrences, and adding counts, with the search on boards up to 60 to 98 wide, and checks that none could start earlier. On some small boards it checks that choosing a random group many times finds every best group about equally often.
 
 # The proof
 
