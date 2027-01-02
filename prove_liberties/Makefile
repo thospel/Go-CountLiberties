@@ -7,9 +7,10 @@ PROGRAMS = prove_liberties test_small_boards test_group_search check_lowest_chan
 
 all: prove_liberties
 
-HEADERS = board_rules.hpp column_portions.hpp contact_look_ahead.hpp covered_columns.hpp count_groups.hpp \
+HEADERS = big_number.hpp board_rules.hpp column_portions.hpp contact_look_ahead.hpp covered_columns.hpp \
+	count_groups.hpp count_recurrence.hpp \
 	general_rule.hpp go_back.hpp group_search.hpp look_ahead.hpp lowest_sum.hpp memory_blocks.hpp \
-	packed_columns.hpp parallel_lists.hpp part_matcher.hpp relative_prover.hpp waste_limits.hpp
+	packed_columns.hpp parallel_lists.hpp part_matcher.hpp recurrence.hpp relative_prover.hpp waste_limits.hpp
 
 # ccache only caches compiling, so linking is a separate step
 $(PROGRAMS): %: %.o
@@ -39,7 +40,7 @@ FORCE:
 test_small_boards.o: prove_liberties.cpp lowest_waste.hpp \
 	lowest_waste_multiples_of_3.hpp $(HEADERS)
 
-test_group_search.o: count_groups.hpp general_rule.hpp group_search.hpp waste_limits.hpp go_back.hpp board_rules.hpp \
+test_group_search.o: big_number.hpp count_recurrence.hpp recurrence.hpp count_groups.hpp general_rule.hpp group_search.hpp waste_limits.hpp go_back.hpp board_rules.hpp \
 	memory_blocks.hpp parallel_lists.hpp
 
 check_lowest_change.o: board_rules.hpp look_ahead.hpp
@@ -74,6 +75,8 @@ test: prove_liberties test_small_boards test_group_search check_proofs check_sin
 	./prove_liberties --quiet --only_multiples_of_3 --solution --width 27 31
 	./prove_liberties --count --quiet 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17
 	./prove_liberties --count --quiet --cover --solution --width 15 17
+	./prove_liberties --count --quiet --recurrence --solution 9 12
+	./prove_liberties --count --quiet --recurrence --cover --solution --width 15 14
 
 clean:
 	rm -f $(PROGRAMS) $(PROGRAMS:=.o) revision.o revision.cpp
