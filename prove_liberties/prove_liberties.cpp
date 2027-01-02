@@ -744,8 +744,9 @@ static void usage(FILE* file) {
             "Usage: prove_liberties [--threads <threads>] [--solution [--width <width>]] [--equal]\n"
             "                       [--only_multiples_of_3] [--less_memory]\n"
             "                       [--list_directory <directory>] [--quiet] <height> ...\n"
-            "       prove_liberties --count [--cover] [--solution] [--width <width>]\n"
-            "                       [--threads <threads>] [--quiet] <height> ...\n"
+            "       prove_liberties --count [--cover] [--solution] [--recurrence]\n"
+            "                       [--width <width>] [--threads <threads>] [--quiet]\n"
+            "                       <height> ...\n"
             "\n"
             "Without --count the program proves for each height that no group has more\n"
             "liberties than the formula in the main README.md, on any board that is at least as\n"
@@ -783,6 +784,10 @@ static void usage(FILE* file) {
             "                 of them has the same chance\n"
             "  --cover        With --count: only use groups that cover the board, so every empty\n"
             "                 point is a liberty\n"
+            "  --recurrence   With --count: also show how the number of groups with the most\n"
+            "                 liberties follows from the numbers for narrower boards, for every\n"
+            "                 width. This needs a few more board columns than without the option,\n"
+            "                 also if --width stops earlier\n"
             "  --threads, -t  Number of threads. Default is the number of logical CPUs\n"
             "  --equal        Test of the program: check that it finds groups that have as many\n"
             "                 liberties as the formula. Needs more time and memory\n"
@@ -898,7 +903,7 @@ static int count_groups(CountOptions const& options, char** first_height, char**
 
 int main(int argc, char** argv) {
     let_waiting_threads_sleep(argv);
-    int counts_groups = 0, must_cover = 0, has_list_directory = 0;
+    int counts_groups = 0, must_cover = 0, shows_recurrence = 0, has_list_directory = 0;
     int finds_equal = 0, is_quiet = 0, shows_solution = 0, uses_less_memory = 0, only_multiples_of_3 = 0;
     // 0 is the same as the height
     long solution_width = 0;
@@ -914,6 +919,7 @@ int main(int argc, char** argv) {
         { "quiet",    no_argument, &is_quiet, 1 },
         { "count",    no_argument, &counts_groups, 1 },
         { "cover",    no_argument, &must_cover, 1 },
+        { "recurrence", no_argument, &shows_recurrence, 1 },
         { "help",     no_argument, nullptr, 'h' },
         { nullptr, 0, nullptr, 0 }
     };
@@ -956,6 +962,10 @@ int main(int argc, char** argv) {
         fprintf(stderr, "--cover only works together with --count\n");
         return 2;
     }
+    if (shows_recurrence && !counts_groups) {
+        fprintf(stderr, "--recurrence only works together with --count\n");
+        return 2;
+    }
     if (!counts_groups && solution_width && !shows_solution) {
         fprintf(stderr, "--width only works together with --solution or --count\n");
         return 2;
@@ -975,7 +985,8 @@ int main(int argc, char** argv) {
     mallopt(M_TRIM_THRESHOLD, 256 << 10);
     if (counts_groups)
         return count_groups(CountOptions{static_cast<int>(solution_width), shows_solution != 0,
-                                         must_cover != 0, is_quiet != 0}, argv + optind, argv + argc);
+                                         must_cover != 0, is_quiet != 0, shows_recurrence != 0},
+                            argv + optind, argv + argc);
     if (!is_quiet)
         printf("git revision %s, parent %s\n"
                "Looks for a left and a right part of a board that together %s the formula. "

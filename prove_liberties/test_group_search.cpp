@@ -288,6 +288,66 @@ static void test_general_rule() {
         }
 }
 
+// The recurrences must give the numbers that the search finds on wide boards, also after
+// starting to repeat at any of the 3 remainders after division of the width by 3
+static void test_recurrences() {
+    for (bool must_cover: {false, true})
+        for (int height = 1; height <= 11; ++height) {
+            std::string const name = "Height " + std::to_string(height) + (must_cover ? " covered" : "");
+            // Wide enough to use every recurrence a few times
+            int const last_width = height < 8 ? 60 : height == 8 ? 70 : height == 11 ? 98 : 80;
+            std::vector<BigNumber> counts;
+            for (auto const& best: search(height, last_width, must_cover)) counts.push_back(to_big_number(best.count));
+            for (int nr_more = 0; nr_more < 3; ++nr_more) {
+                GroupSearch wide(height, LAST_NARROW_WIDTH + 1, WasteLimits::EVERY_WIDTH, 0, must_cover);
+                do wide.add_board_column(); while (wide.earlier_width_with_same_columns() <= LAST_NARROW_WIDTH);
+                for (int i = 0; i < nr_more; ++i) wide.add_board_column();
+                ColumnSteps const steps = wide.add_repeating_board_columns();
+                CountRecurrences const recurrences(steps, std::vector<BigNumber>(counts.begin(), counts.begin() + steps.width));
+                int nr_compared = 0;
+                std::vector<bool> has_rule(last_width + 1, false);
+                for (CountRule const& rule: recurrences.rules()) {
+                    std::vector<BigNumber> series(rule.start);
+                    extend_series(rule.polynomial, series, last_width);
+                    for (int i = 0; rule.first_width + i * rule.step <= last_width; ++i) {
+                        int const width = rule.first_width + i * rule.step;
+                        has_rule[width] = true;
+                        check(series[i] == counts[width - 1],
+                              name + " has a recurrence with a wrong number of groups for width " + std::to_string(width));
+                        nr_compared += i >= static_cast<int>(rule.start.size());
+                    }
+                    // Starting a step earlier must not be possible
+                    int const earlier = rule.first_width - rule.step;
+                    if (earlier < 1) continue;
+                    series.assign(1, counts[earlier - 1]);
+                    series.insert(series.end(), rule.start.begin(), rule.start.end());
+                    check(recurrence_error(rule.polynomial, series, 0) != 0, name + " has a recurrence that starts too late");
+                }
+                check(nr_compared >= 20, name + " has too few widths to test the recurrence");
+                check(has_rule[last_width] && has_rule[last_width - 1] && has_rule[last_width - 2], name + " has widths without recurrence");
+            }
+        }
+}
+
+static void test_big_numbers() {
+    std::mt19937_64 random(1);
+    auto big = [](__int128 number) {
+        return BigNumber(std::vector<uint64_t>{static_cast<uint64_t>(number), static_cast<uint64_t>(number >> 64)});
+    };
+    for (int i = 0; i < 100000; ++i) {
+        // Many sizes, with both signs
+        int64_t const a = static_cast<int64_t>(random()) >> random() % 64, b = static_cast<int64_t>(random()) >> random() % 64;
+        __int128 const product = static_cast<__int128>(a) * b;
+        uint64_t const divisor = (random() >> 1 >> random() % 62) + 1;
+        bool const is_right = BigNumber(a) + b == big(static_cast<__int128>(a) + b) && BigNumber(a) - b == big(static_cast<__int128>(a) - b) &&
+            BigNumber(a) * b == big(product) && BigNumber(a).to_string() == std::to_string(a) &&
+            big(product).modulo(divisor) == static_cast<uint64_t>((product % divisor + divisor) % divisor) &&
+            (big(product) * big(product) - 1) == (big(product) + 1) * (big(product) - 1);
+        check(is_right, "Calculating with " + std::to_string(a) + " and " + std::to_string(b) + " is wrong");
+        if (!is_right) return;
+    }
+}
+
 // On a board of height 1 the best groups are series of width - 2 or fewer stones that
 // don't touch the edges
 static void test_height_1() {
@@ -360,6 +420,8 @@ int main() {
     test_larger_boards();
     test_higher_limits_on_a_large_board();
     test_general_rule();
+    test_big_numbers();
+    test_recurrences();
     test_height_1();
     test_very_wide_boards();
     test_random_groups();

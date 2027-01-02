@@ -157,7 +157,8 @@ It can be combined with
 
 - `--width` to stop after that width;
 - `--solution` to also show a random one of the best groups, on the square board or with the width of `--width`. Each of them has the same chance;
-- `--cover` to only use groups that *cover* the board: every empty point is a liberty.
+- `--cover` to only use groups that *cover* the board: every empty point is a liberty;
+- `--recurrence` to also show how the number of best groups goes on for wider boards. See [Recurrences for the number of best groups](#recurrences-for-the-number-of-best-groups).
 
 For example:
 
@@ -175,7 +176,7 @@ For example:
      width  9:  39,                   18 groups (   0.0 s,        92 columns,     4336 KiB)
       General rule for width >= 4: 16 [+4 +6 +3] (4 * 0.0s user, 0.0s real)
 
-The [main README](../README.md#output) explains these lines. The general rule is about the number of liberties. There is no such simple rule for the number of groups, except on boards with a side that is a multiple of 3. For these [COUNT_PROOF.md](COUNT_PROOF.md) proves the number for every size, and describes all these groups. That proof is also verified in [Lean 4](../lean/README.md#the-best-groups-on-boards-with-a-side-that-is-a-multiple-of-3).
+The [main README](../README.md#output) explains these lines. The general rule is about the number of liberties. The number of groups has no such simple rule, except on boards with a side that is a multiple of 3. For other boards `--recurrence` gives a [recurrence](#recurrences-for-the-number-of-best-groups). For a side that is a multiple of 3 [COUNT_PROOF.md](COUNT_PROOF.md) proves the number for every size, and describes all these groups. That proof is also verified in [Lean 4](../lean/README.md#the-best-groups-on-boards-with-a-side-that-is-a-multiple-of-3).
 
 These are the numbers for square boards:
 
@@ -278,9 +279,97 @@ So a limit is at least `-(3h+3)` if `h` is a multiple of 3, and at least `-4h` f
 
 For widths 1 to 3 the limits are not relative. The waste plus the number of chains minus 1 is at least -1, so a column with a limit below -1 is always dropped. A limit that doesn't fit in 8 bits is stored 256 higher, so it drops less. Only exactly -128 is not. Going back from there, at most 72 points change it by at most 1 upwards each, so the real limit is still below -1.
 
+## Recurrences for the number of best groups
+
+On most boards the number of best groups keeps growing with the width, without a simple pattern in the steps. But it always follows from the numbers for a few narrower boards. With `--recurrence` the program finds out how, and proves it for every wider board. For height 6 this comes after the normal output:
+
+      Recurrence for the number of best groups, x stands for 1 column wider:
+      Width 7, 8, 9, ...: (x-1)^2
+           width      groups   times
+               7          23      -1
+               8          24       2
+          The sum of groups * times gives the next width
+
+So width 9 has `-1*23 + 2*24 = 25` best groups. For the width after that, remove the first row, add the new number at the bottom, and keep the column `times` where it is: `-1*24 + 2*25 = 26`.
+
+The column `times` comes from the polynomial `(x-1)^2 = x^2 - 2x + 1`. Read `x^2` as the number for some width, `x` as the number for the width before it, and `1` as the number for the width before that. Then the polynomial is 0: `25 - 2*24 + 23 = 0`. The program shows polynomials as a product of factors with whole coefficients.
+
+For most heights there is a separate recurrence for each remainder after division of the width by 3. Then `x` stands for 3 columns wider:
+
+      Recurrence for the number of best groups, x stands for 3 columns wider:
+      Width 9, 12, 15, ...: always 18
+      Width 7, 10, 13, ...: (x-2)^3 (x-1)^4
+           width      groups   times
+               7        2496       8
+              10       17826     -44
+              13       82116     102
+              16      302922    -129
+              19      980316      96
+              22     2911146     -42
+              25     8135220      10
+
+This is a part of the output for height 7. If two of the recurrences have the same polynomial, they are shown next to each other and share the column `times`.
+
+### Using the polynomial
+
+With the polynomial you can go to any width at once, without the widths in between. Divide a power of `x` by the polynomial. The remainder tells how often to use each of the numbers in the table.
+
+**How many best groups are there at height 6, width 17?** The polynomial is `(x-1)^2` and `x` stands for 1 column. Width 17 is 10 steps after width 7, so divide `x^10` by it. The remainder is `10x - 9`. The `-9` belongs to width 7 and the `10` to width 8, 1 step later:
+
+     width     groups    times
+         7         23       -9
+         8         24       10
+    sum of groups * times = 33
+
+**And at height 7, width 37?** Here `x` stands for 3 columns. Width 37 is 30 columns after width 7, which is again 10 steps. Dividing `x^10` by `(x-2)^3 (x-1)^4` leaves
+
+    955x^6 - 6372x^5 + 18070x^4 - 27540x^3 + 23640x^2 - 10800x + 2048
+
+The lowest power belongs to the first width:
+
+     width     groups    times
+         7       2496     2048
+        10      17826   -10800
+        13      82116    23640
+        16     302922   -27540
+        19     980316    18070
+        22    2911146    -6372
+        25    8135220      955
+    sum of groups * times = 344964276
+
+`--count --width 17 6` and `--count --width 37 7` give the same numbers.
+
+**A formula for every width.** For height 6, take `k` steps after width 7. Dividing `x^k` by `(x-1)^2` leaves `k*x - (k-1)`, so the number of best groups at width `7+k` is
+
+    k*24 - (k-1)*23 = k + 23
+
+With `k = width - 7` this becomes
+
+    best groups = width + 16, for width >= 7
+
+It is not valid for width 6, which has 44 best groups instead of 22.
+
+### Finding and proving a recurrence
+
+1. *Repeating steps.* When the columns repeat, as in [the general rule](#the-limits), the program adds 3 more board columns. For each column before each added point it stores which 2 columns an empty point and a stone give, if these are not dropped. The same steps are right for every later board column. So from here on the numbers of ways only have to be added, and the limits are not needed. The next parts are done for each remainder of the width after division by 3.
+2. *Merging.* Columns that can be completed to a best group in equally many ways, for every number of board columns that is still added, can be counted together. To find them, start where the boards end, with 2 sorts of columns: those that are the end of a best group and those that are not. Go back point by point. Two columns get the same number if the 2 columns after them have the same numbers, and if they are both or both not the end of a best group. Columns that never lead to a best group get number 0 and are left out. Repeat all steps until there are as many different numbers as the time before. Each round only splits sets of columns that had the same number, so then it would never change again.
+3. *A recurrence for all merged columns.* The program adds 3 board columns many times, and every time takes the same random combination of the counts of all merged columns. The method of Berlekamp and Massey finds the shortest recurrence of these combinations. It is done modulo several primes near `2^62`, which together give the coefficients. Then the program calculates the error of this recurrence for the first counts of every merged column. If all errors are 0, this proves the recurrence for these columns on all wider boards, because adding board columns to errors of 0 gives errors of 0. The random numbers and the primes only help to find the recurrence. If they give a wrong one, it fails this check.
+4. *The number of best groups* is the sum of some of these counts, so it obeys the same recurrence. Usually a shorter one is enough, which is found in the same way. Its errors are sums of numbers of best groups, so they obey the recurrence of step 3. Let that one use `L` earlier numbers. If `L` errors in a row are 0, then all later ones are 0 too. After that the program goes back to the first width from which all errors are 0, also among the widths before the columns repeat.
+5. *One recurrence for all widths.* The program looks for a recurrence with 1 column as step in the numbers that the 3 recurrences give. For each remainder its errors obey the product of the 3 polynomials, so again enough errors of 0 in a row prove it. It is used if it needs fewer numbers to start than the 3 recurrences together.
+
+The errors in step 3 are calculated modulo a power of 2 that is higher than their possible size, and everything else with numbers of any size. So nothing is rounded.
+
+**The factors.** Up to height 20 the only factors are `x-1` and `x-2`, except for heights 8, 11, 14, 17 and 20. Write these heights as `3m+2`. Their other factors all come from the numbers `c = 2 cos(j*pi/(m+1))`, where `j` is a whole number from 1 to `m`. Each `c` gives
+
+    x^2 - (2+6c)x + (1-c)^3
+
+The product over all `j` that have the same greatest common divisor with `2(m+1)` has whole coefficients. For example height 11 has `m = 3`. There `j = 1` and `j = 3` give `c = sqrt(2)` and `c = -sqrt(2)`, and the product is `x^4-4x^3-54x^2-148x-1`. A factor `x` is left out. That these are the factors was found by looking at the results, and is not proven for every height. The program only uses them as candidates and divides by each of them exactly. If something else were left, it would be shown as one factor. So the product that is shown is always right.
+
+**Time and memory.** The option adds little at small heights. Height 17 takes 4 s instead of 1 s. Height 19 takes 9 s and 510 MB instead of 4 s and 330 MB, and height 20 takes 41 s and 1.0 GB instead of 10 s and 770 MB. The table with `groups` and `times` gets long: at height 20 it has 91 rows.
+
 ## Checks
 
-`test_group_search` compares the numbers with trying every group, on all boards up to 8x8 with at most 25 points. For height 1 it compares them with a formula. For heights 2 to 6 it compares all limits with those of a simple calculation that stores everything, for stretches of every length. On larger boards it checks that the numbers stay the same if the board is turned, and also if the limits are higher, so that fewer columns are dropped. For heights 1 to 13 it checks that the general rule gives as many liberties as the formula, up to width 60. On some small boards it checks that choosing a random group many times finds every best group about equally often.
+`test_group_search` compares the numbers with trying every group, on all boards up to 8x8 with at most 25 points. For height 1 it compares them with a formula. For heights 2 to 6 it compares all limits with those of a simple calculation that stores everything, for stretches of every length. On larger boards it checks that the numbers stay the same if the board is turned, and also if the limits are higher, so that fewer columns are dropped. For heights 1 to 13 it checks that the general rule gives as many liberties as the formula, up to width 60. For heights 1 to 11 it compares the recurrences with counting on boards up to 60 to 98 wide, and checks that none could start earlier. On some small boards it checks that choosing a random group many times finds every best group about equally often.
 
 # The proof
 

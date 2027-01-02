@@ -1,11 +1,13 @@
 // The option --count of the program: for each width, prints the highest number of
-// liberties and how many groups have that many. Can also show one of these groups
+// liberties and how many groups have that many. Can also show one of these groups, and a
+// recurrence for the number of groups
 
 #ifndef COUNT_GROUPS_HPP
 #define COUNT_GROUPS_HPP
 
 #include <algorithm>
 #include <cstdio>
+#include <memory>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -13,7 +15,9 @@
 
 #include <omp.h>
 
+#include "big_number.hpp"
 #include "board_rules.hpp"
+#include "count_recurrence.hpp"
 #include "general_rule.hpp"
 #include "group_search.hpp"
 
@@ -21,7 +25,7 @@ struct CountOptions {
     // The last width, and also the width of the group that is shown. 0: every width, and
     // show a group on the square board
     int width;
-    bool shows_group, must_cover, is_quiet;
+    bool shows_group, must_cover, is_quiet, shows_recurrence;
 };
 
 class GroupCounter {
@@ -39,10 +43,15 @@ class GroupCounter {
     void print_general_rule(GeneralRule const& rule) const;
     // Adds board columns and prints the result for each width from first_width on.
     // Stops after last_width, or if that is 0 as soon as the square board is done
-    // and the general rule is known
-    void search_widths(GroupSearch& search, int first_width, int last_width);
-    // Does search_widths() for the boards from first_width on, with their own limits, and
-    // chooses a group if solution_width() is one of these widths
+    // and the general rule is known. True if the columns are known to repeat after the
+    // last board column
+    bool search_widths(GroupSearch& search, int first_width, int last_width);
+    // Adds board columns until the columns repeat, if they don't already. Then prints the
+    // recurrence for the number of best groups
+    void find_recurrence(std::unique_ptr<GroupSearch> search, bool is_repeating);
+    // Does search_widths() for the boards from first_width on, with their own limits. Then
+    // chooses a group if solution_width() is one of these widths, and does
+    // find_recurrence() if that is asked and these are not the narrow boards
     void search_and_choose(int first_width, int last_width);
     int solution_width() const { return options_.width ? options_.width : height_; }
 
@@ -51,6 +60,8 @@ class GroupCounter {
     double const start_ = seconds(), start_user_ = user_seconds();
     // The highest number of liberties for width 1, 2, ...
     std::vector<int> most_liberties_;
+    // The number of best groups for these widths, and for a recurrence also for some more
+    std::vector<BigNumber> counts_;
     bool is_formula_right_ = true;
     // The group to show
     Stones solution_;
@@ -83,7 +94,7 @@ inline void GroupCounter::print_general_rule(GeneralRule const& rule) const {
     printf("  %s (%s)\n", rule.text().c_str(), used_time(start_, start_user_).c_str());
 }
 
-inline void GroupCounter::search_widths(GroupSearch& search, int first_width, int last_width) {
+inline bool GroupCounter::search_widths(GroupSearch& search, int first_width, int last_width) {
     while (!last_width || search.width() < last_width) {
         search.add_board_column();
         int const width = search.width();
@@ -95,37 +106,56 @@ inline void GroupCounter::search_widths(GroupSearch& search, int first_width, in
             throw std::logic_error("Did not find a group with as many liberties as the formula");
         if (best.liberties > formula) is_formula_right_ = false;
         most_liberties_.push_back(best.liberties);
+        counts_.push_back(to_big_number(best.count));
         if (!options_.is_quiet || best.liberties > formula) print_width(search, best);
         if (last_width) continue;
         if (earlier_width >= first_width && width >= height_) {
             print_general_rule(GeneralRule(most_liberties_, earlier_width));
-            return;
+            return true;
         }
     }
+    if (last_width == options_.width && last_width >= first_width && !options_.is_quiet)
+        printf("  Widths 1 to %d are done (%s)\n", last_width, used_time(start_, start_user_).c_str());
+    return false;
+}
+
+inline void GroupCounter::find_recurrence(std::unique_ptr<GroupSearch> search, bool is_repeating) {
+    while (!is_repeating) {
+        search->add_board_column();
+        int const width = search->width();
+        // The narrow boards have their own search
+        if (width > LAST_NARROW_WIDTH) counts_.push_back(to_big_number(search->best_groups(width).count));
+        is_repeating = search->earlier_width_with_same_columns() > LAST_NARROW_WIDTH;
+    }
+    ColumnSteps const steps = search->add_repeating_board_columns();
+    // The limits use much memory
+    search.reset();
+    CountRecurrences(steps, counts_).print();
 }
 
 inline void GroupCounter::search_and_choose(int first_width, int last_width) {
     bool const is_narrow = first_width <= LAST_NARROW_WIDTH;
     bool const chooses_group = options_.shows_group && solution_width() >= first_width &&
         (!is_narrow || solution_width() <= LAST_NARROW_WIDTH);
-    GroupSearch search(height_, first_width, is_narrow ? last_width : WasteLimits::EVERY_WIDTH,
-                       0, options_.must_cover, chooses_group);
-    search_widths(search, first_width, last_width);
-    if (!chooses_group) return;
-
-    int const width = solution_width();
-    solution_waste_ = waste_of_liberties(height_, width, search.best_groups(width).liberties);
-    std::random_device device;
-    std::mt19937_64 random((static_cast<uint64_t>(device()) << 32) | device());
-    solution_ = search.random_best_group(width, random);
+    std::unique_ptr<GroupSearch> search(
+        new GroupSearch(height_, first_width, is_narrow ? last_width : WasteLimits::EVERY_WIDTH,
+                        0, options_.must_cover, chooses_group));
+    bool const is_repeating = search_widths(*search, first_width, last_width);
+    if (chooses_group) {
+        int const width = solution_width();
+        solution_waste_ = waste_of_liberties(height_, width, search->best_groups(width).liberties);
+        std::random_device device;
+        std::mt19937_64 random((static_cast<uint64_t>(device()) << 32) | device());
+        solution_ = search->random_best_group(width, random);
+    }
+    if (options_.shows_recurrence && !is_narrow) find_recurrence(std::move(search), is_repeating);
 }
 
 inline bool GroupCounter::run() {
     if (!options_.is_quiet) print_header();
     search_and_choose(1, options_.width ? std::min(options_.width, int{LAST_NARROW_WIDTH}) : LAST_NARROW_WIDTH);
-    if (!options_.width || options_.width > LAST_NARROW_WIDTH) search_and_choose(LAST_NARROW_WIDTH + 1, options_.width);
-    if (options_.width && !options_.is_quiet)
-        printf("  Widths 1 to %d are done (%s)\n", options_.width, used_time(start_, start_user_).c_str());
+    if (!options_.width || options_.width > LAST_NARROW_WIDTH || options_.shows_recurrence)
+        search_and_choose(LAST_NARROW_WIDTH + 1, options_.width);
     if (options_.shows_group) show(solution_, height_, solution_waste_, start_);
     if (!is_formula_right_)
         printf("The formula is WRONG: a group has more liberties\n");

@@ -6,6 +6,7 @@
 #define GROUP_SEARCH_HPP
 
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cstddef>
 #include <cstdint>
@@ -189,6 +190,29 @@ class ChainColumn {
 
 /* ========================================================================= */
 
+// Everything the search does while it adds 3 board columns, point by point. After these the
+// columns are the same as before them, except that each has the same added waste. So the
+// same steps can be repeated without end
+struct ColumnSteps {
+    static uint32_t const NO_COLUMN = UINT32_MAX;
+    // Adding an empty point and adding a stone each give a column. These are their places
+    // in the list of columns after that point, or NO_COLUMN if the column is useless
+    typedef std::array<uint32_t, 2> Next;
+
+    int height;
+    // The number of board columns before the first step
+    int width;
+    // For each of the 3 * height points, for each column before that point
+    std::vector<LongList<Next>> next;
+    // For a board that ends after width, width + 1 and width + 2 board columns: is the column
+    // at the end of a best group?
+    std::array<std::vector<char>, 3> is_best;
+    // The number of ways to get each of the columns before the first point
+    std::vector<GroupCount> counts;
+};
+
+/* ========================================================================= */
+
 class GroupSearch {
   public:
     struct BestGroups {
@@ -208,7 +232,7 @@ class GroupSearch {
         limits_{height, first_width, last_width, added_liberties, must_cover},
         columns_{1, CountedColumn{ChainColumn().pack(), 1}} {}
 
-    void add_board_column();
+    void add_board_column() { add_board_column(nullptr); }
     // The number of board columns so far
     int width() const { return width_; }
     size_t nr_columns() const { return columns_.size(); }
@@ -219,6 +243,9 @@ class GroupSearch {
     // so everything repeats from there. 0 if there is none. Call this after every board
     // column. Only for a search without last width
     int earlier_width_with_same_columns();
+    // Adds 3 board columns and gives all steps. Only if the columns after the present width
+    // are the same as after an earlier one
+    ColumnSteps add_repeating_board_columns();
     // A random one of these best groups. Each has the same chance
     template <class Random>
     Stones random_best_group(int width, Random& random) const;
@@ -232,6 +259,9 @@ class GroupSearch {
         bool operator<(CountedColumn const& other) const { return column < other.column; }
     };
     typedef LongList<CountedColumn> CountedColumns;
+    typedef LongList<ChainColumn::Packed> PackedColumns;
+    // Index is the thread, then the row
+    typedef std::vector<std::vector<PackedColumns>> ColumnsByRow;
 
     CountedColumns const& columns_after(int width) const {
         return width == width_ ? columns_ : earlier_columns_.at(width);
@@ -250,6 +280,10 @@ class GroupSearch {
     // column
     size_t portion_of(ChainColumn::Packed packed, WasteLimits::Stretch const& stretch, size_t nr_portions) const;
     static size_t nr_portions_for(size_t nr_columns);
+    // If before_points is not null, it gets all columns before the point in each row
+    void add_board_column(ColumnsByRow* before_points);
+    // The steps from the sorted columns "before" a point in this row to those after it
+    LongList<ColumnSteps::Next> steps_between(PackedColumns const& before, PackedColumns const& after, int row) const;
     // Adds the points of a stretch to the columns of a portion
     class PortionWorker;
     // Calls f(column) for each result of adding a point that can still become a wanted
@@ -280,7 +314,7 @@ class GroupSearch {
     std::vector<CountedColumns> earlier_columns_;
     // The columns without counts after the last few board columns, relative to the
     // reference waste
-    std::vector<LongList<ChainColumn::Packed>> last_fronts_;
+    std::vector<PackedColumns> last_fronts_;
 };
 
 template <class Function>
@@ -363,9 +397,10 @@ inline size_t GroupSearch::nr_portions_for(size_t nr_columns) {
 
 class GroupSearch::PortionWorker {
   public:
-    PortionWorker(GroupSearch const& search, int stretch_number) :
+    // See add_board_column(). before_points is for the thread of this worker
+    PortionWorker(GroupSearch const& search, int stretch_number, std::vector<PackedColumns>* before_points) :
         search_(search), stretch_number_{stretch_number}, stretch_(search.limits_.stretch(stretch_number)),
-        limits_(stretch_.size() * WasteLimits::NR_LANES) {}
+        before_points_{before_points}, limits_(stretch_.size() * WasteLimits::NR_LANES) {}
 
     // Calls f(counted column) for each result. All are different
     template <class Function>
@@ -398,7 +433,10 @@ class GroupSearch::PortionWorker {
         columns_.clear();
         for (size_t i = begins_[lane]; i < begins_[lane + 1]; ++i) columns_.push_back(*by_surroundings_[i].second);
         for (int nr_known = 0; nr_known < stretch_.nr_rows(); ++nr_known) {
-            bool const is_last_row = stretch_.first_row() + nr_known == search_.height_ - 1;
+            int const row = stretch_.first_row() + nr_known;
+            bool const is_last_row = row == search_.height_ - 1;
+            if (before_points_)
+                for (CountedColumn const& counted: columns_) (*before_points_)[row].push_back(counted.column);
             results_.clear();
             for (CountedColumn const& counted: columns_)
                 search_.add_point(ChainColumn(counted.column), stretch_, nr_known, &limits_[lane], [&](ChainColumn const& column) {
@@ -414,6 +452,7 @@ class GroupSearch::PortionWorker {
     GroupSearch const& search_;
     int const stretch_number_;
     WasteLimits::Stretch const& stretch_;
+    std::vector<PackedColumns>* const before_points_;
     // See WasteLimits::calculate()
     std::vector<int8_t> limits_;
     std::vector<WasteLimits::Surroundings> lanes_;
@@ -422,7 +461,7 @@ class GroupSearch::PortionWorker {
     std::vector<CountedColumn> columns_, results_;
 };
 
-inline void GroupSearch::add_board_column() {
+inline void GroupSearch::add_board_column(ColumnsByRow* before_points) {
     if (remembers_columns_) earlier_columns_.push_back(columns_);
     size_t const nr_threads = omp_get_max_threads();
     // Index is the thread that made the columns, then the portion
@@ -449,7 +488,7 @@ inline void GroupSearch::add_board_column() {
         #pragma omp parallel if(nr_portions > 1)
         {
             size_t const thread = omp_get_thread_num();
-            PortionWorker worker(*this, stretch_number);
+            PortionWorker worker(*this, stretch_number, before_points ? &(*before_points)[thread] : nullptr);
             std::vector<CountedColumn> portion;
             #pragma omp for schedule(dynamic, 1)
             for (size_t i = 0; i < nr_portions; ++i) {
@@ -515,7 +554,7 @@ inline GroupSearch::BestGroups GroupSearch::best_groups(int width) const {
 
 inline int GroupSearch::earlier_width_with_same_columns() {
     // These stay sorted, because the waste is in the highest bits
-    LongList<ChainColumn::Packed> fronts(columns_.size());
+    PackedColumns fronts(columns_.size());
     int const added_waste = limits_.reference_waste(3 * height_) - limits_.reference_waste(width_);
     #pragma omp parallel for schedule(static) if(fronts.size() > MANY_COLUMNS)
     for (size_t i = 0; i < fronts.size(); ++i) fronts[i] = ChainColumn::with_added_waste(columns_[i].column, added_waste);
@@ -525,6 +564,65 @@ inline int GroupSearch::earlier_width_with_same_columns() {
     if (last_fronts_.size() == PERIOD) last_fronts_.erase(last_fronts_.begin());
     last_fronts_.push_back(std::move(fronts));
     return is_same ? width_ - static_cast<int>(PERIOD) : 0;
+}
+
+inline LongList<ColumnSteps::Next> GroupSearch::steps_between(PackedColumns const& before, PackedColumns const& after, int row) const {
+    if (after.size() >= ColumnSteps::NO_COLUMN) throw std::overflow_error("Too many columns");
+    // The search only keeps columns that are within the limits, so others are not in "after".
+    // The limits don't matter here: what can still be added to a column and how much that
+    // wastes only depends on the column itself
+    auto place = [&](ChainColumn const& column) {
+        ChainColumn::Packed const packed = row == height_ - 1 ? lowest_version(column.pack()) : column.pack();
+        auto const found = std::lower_bound(after.begin(), after.end(), packed);
+        return found != after.end() && *found == packed ? static_cast<uint32_t>(found - after.begin()) : uint32_t{ColumnSteps::NO_COLUMN};
+    };
+    LongList<ColumnSteps::Next> steps(before.size());
+    #pragma omp parallel for schedule(static) if(before.size() > MANY_COLUMNS)
+    for (size_t i = 0; i < before.size(); ++i) {
+        ChainColumn const column(before[i]);
+        ChainColumn with_empty(column), with_stone(column);
+        steps[i][0] = with_empty.add_empty(height_, row, must_cover_) ? place(with_empty) : uint32_t{ColumnSteps::NO_COLUMN};
+        steps[i][1] = ColumnSteps::NO_COLUMN;
+        if (column.is_finished()) continue;
+        with_stone.add_stone(height_, row);
+        steps[i][1] = place(with_stone);
+    }
+    return steps;
+}
+
+inline ColumnSteps GroupSearch::add_repeating_board_columns() {
+    auto without_counts = [&]() {
+        PackedColumns packed(columns_.size());
+        for (size_t i = 0; i < packed.size(); ++i) packed[i] = columns_[i].column;
+        return packed;
+    };
+    ColumnSteps steps;
+    steps.height = height_;
+    steps.width = width_;
+    for (CountedColumn const& counted: columns_) steps.counts.push_back(counted.count);
+    PackedColumns before = without_counts(), repeated = before;
+    for (auto& is_best: steps.is_best) {
+        int const lowest_waste = waste_of_liberties(height_, width_, best_groups(width_).liberties);
+        for (ChainColumn::Packed packed: before) is_best.push_back(waste_at_edge(ChainColumn(packed)) == lowest_waste);
+        ColumnsByRow before_points(omp_get_max_threads(), std::vector<PackedColumns>(height_));
+        add_board_column(&before_points);
+        for (int row = 0; row < height_; ++row) {
+            PackedColumns after;
+            if (row == height_ - 1) after = without_counts();
+            else {
+                std::vector<PackedColumns> parts;
+                for (auto& by_row: before_points) parts.push_back(std::move(by_row[row + 1]));
+                after = sorted_together(parts, [](ChainColumn::Packed packed) { return packed; },
+                                        [](ChainColumn::Packed a, ChainColumn::Packed b) { return a == b; });
+            }
+            steps.next.push_back(steps_between(before, after, row));
+            before.swap(after);
+        }
+    }
+    int const added_waste = limits_.reference_waste(width_) - limits_.reference_waste(steps.width);
+    for (ChainColumn::Packed& packed: repeated) packed = ChainColumn::with_added_waste(packed, added_waste);
+    if (before != repeated) throw std::logic_error("The columns do not repeat");
+    return steps;
 }
 
 /* ========================================================================= */

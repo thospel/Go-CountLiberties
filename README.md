@@ -50,6 +50,10 @@ To also see a group with the highest number of liberties, on the square board or
     ./prove_liberties --count --solution 19
     ./prove_liberties --count --solution --width 20 19
 
+To also see how the number of groups goes on for every wider board, as a [recurrence](prove_liberties/README.md#recurrences-for-the-number-of-best-groups):
+
+    ./prove_liberties --count --recurrence 7
+
 Without `--count` the program proves that no group has more liberties than the formula in [Hypothesis](#hypothesis), for one height and every width that is at least as large. This needs much less memory, so it can also be used for higher boards:
 
     ./prove_liberties 24
