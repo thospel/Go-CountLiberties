@@ -80,7 +80,7 @@ The difficulty is in the part of the proof of lemma 4.12 where the next vertex o
 
 This can only happen for `p' = 0`, because for `p' >= 2` the rows are connected by column `p'`. It also can't happen for `q = 2`, because then there is no lower filled row. Section 3 therefore proves lemma 4.12 for `p' >= 2` and for `q = 2`, and the routine of the paper needs no other cases. Section 4 then proves the lower bound without this part of lemma 4.13.
 
-**Lemma 4.13 itself is true.** This is easy to see once theorem 1.1 has been proven, because there is always an MCDS that consists of row 2, column 2, further rows or columns and, for some sizes, a few stones in the corner where the last row and the last column meet. This MCDS has a stone on `(2,3)`. Of course, this argument can't be used in the proof of theorem 1.1.
+**Lemma 4.13 itself is true.** This is easy to see once theorem 1.1 has been proven, because there is always an MCDS that consists of row 2, column 2, further rows or columns and, for some sizes, a few stones in the corner where the last row and the last column meet. This MCDS has a stone on `(2,3)`. The argument would be circular if theorem 1.1 were proven with lemma 4.13, as in the paper. But here it is not, because section 4 proves the theorem with lemma B instead, and uses only the part of the proof of lemma 4.13 that is right.
 
 ### Step 3: lemma 4.7, case (c)
 
