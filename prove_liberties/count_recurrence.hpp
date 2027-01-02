@@ -1,6 +1,7 @@
-// The option --recurrence of the program: finds and proves a recurrence for the number of
-// best groups on every wider board of the same height. The section "Recurrences for the
-// number of best groups" in README.md explains the method
+// The number of best groups on wide boards, calculated from the repeating steps of the
+// search. Either by adding counts for every 3 board columns, or with a recurrence that is
+// found and proven for every wider board of the same height. The section "Recurrences for
+// the number of best groups" in README.md explains the method
 
 #ifndef COUNT_RECURRENCE_HPP
 #define COUNT_RECURRENCE_HPP
@@ -103,13 +104,22 @@ class MergedColumns {
     // Adds 3 board columns. Gives the number of best groups on the board that ends on the
     // way, or before the first step
     BigNumber add_board_columns(NumberList& counts) const;
+    // Gives these counts enough words for add_board_columns(). Returns the number of bits of
+    // the highest count
+    int make_room(NumberList& counts) const {
+        int const nr_bits = counts.nr_bits();
+        size_t const nr_words = nr_bits_needed(nr_bits) / 64 + 1;
+        if (nr_words > counts.nr_words()) counts = counts.with_words(nr_words);
+        return nr_bits;
+    }
+
+  private:
     // How many bits the numbers can get on the way, if they have at most this many
     int nr_bits_needed(int nr_bits) const {
         // Each point at most doubles the sum of all numbers
         return nr_bits + bits_needed(start_counts_.size() + 1) + static_cast<int>(steps_.size());
     }
 
-  private:
     // For fewer columns starting the threads takes longer than the work
     static size_t const MANY_COLUMNS = 2000;
 
@@ -214,6 +224,26 @@ inline BigNumber MergedColumns::add_board_columns(NumberList& counts) const {
 
 /* ========================================================================= */
 
+// The number of best groups for the widths first_width to last_width, which must be at
+// least steps.width. Adds counts for every 3 board columns until the last width
+inline std::vector<BigNumber> counts_by_adding(ColumnSteps const& steps, int first_width, int last_width) {
+    std::vector<BigNumber> result(last_width - first_width + 1);
+    for (int end = 0; end < 3; ++end) {
+        int const nr_until_first = (((steps.width + end - first_width) % 3) + 3) % 3;
+        if (first_width + nr_until_first > last_width) continue;
+        MergedColumns const merged(steps, end);
+        NumberList counts(merged.start_counts());
+        for (int width = steps.width + end; width <= last_width; width += 3) {
+            merged.make_room(counts);
+            BigNumber const nr_best = merged.add_board_columns(counts);
+            if (width >= first_width) result[width - first_width] = nr_best;
+        }
+    }
+    return result;
+}
+
+/* ========================================================================= */
+
 // The number of best groups for first_width and every step board columns wider
 struct CountRule {
     int first_width, step;
@@ -231,29 +261,36 @@ class CountRecurrences {
     CountRecurrences(ColumnSteps const& steps, std::vector<BigNumber> const& counts);
     // Either 1 rule for all widths, or one for each remainder after division of the width by 3
     std::vector<CountRule> const& rules() const { return rules_; }
+    // The number of best groups for the widths first_width to last_width
+    std::vector<BigNumber> counts(int first_width, int last_width) const;
     void print() const;
 
   private:
     // The rule for widths that are end board columns more than before the first step, and
-    // then 3, 6, ... wider
-    static CountRule prove_rule(ColumnSteps const& steps, std::vector<BigNumber> const& counts, int end);
+    // then 3, 6, ... wider. Adds the numbers it uses to known_counts_
+    CountRule prove_rule(ColumnSteps const& steps, int end);
     // Lets the rule begin as early as possible. series has the numbers for first_width and
     // every step board columns wider. nr_needed is how many errors of 0 in a row, from
     // series[first_proven] on, prove the recurrence for every wider board
     static CountRule rule_from(Polynomial polynomial, std::vector<BigNumber> const& series, int first_width, int step,
                                size_t first_proven, size_t nr_needed);
     // Uses 1 rule for all widths if that needs fewer numbers to start
-    void join_rules(std::vector<BigNumber> const& counts);
+    void join_rules();
     void print_table(std::vector<CountRule const*> const& rules) const;
 
     int const height_;
+    // The number of best groups for width 1, 2, ..., at least for every width that is too low
+    // for the rules
+    std::vector<BigNumber> known_counts_;
     std::vector<CountRule> rules_;
 };
 
-inline CountRecurrences::CountRecurrences(ColumnSteps const& steps, std::vector<BigNumber> const& counts) : height_{steps.height} {
+inline CountRecurrences::CountRecurrences(ColumnSteps const& steps, std::vector<BigNumber> const& counts) :
+    height_{steps.height}, known_counts_(counts)
+{
     for (int remainder = 0; remainder < 3; ++remainder)
-        rules_.push_back(prove_rule(steps, counts, (remainder + 3 - steps.width % 3) % 3));
-    join_rules(counts);
+        rules_.push_back(prove_rule(steps, (remainder + 3 - steps.width % 3) % 3));
+    join_rules();
 }
 
 inline CountRule CountRecurrences::rule_from(Polynomial polynomial, std::vector<BigNumber> const& series, int first_width, int step,
@@ -268,7 +305,7 @@ inline CountRule CountRecurrences::rule_from(Polynomial polynomial, std::vector<
                      std::vector<BigNumber>(series.begin() + first, series.begin() + first + degree(polynomial))};
 }
 
-inline CountRule CountRecurrences::prove_rule(ColumnSteps const& steps, std::vector<BigNumber> const& counts, int end) {
+inline CountRule CountRecurrences::prove_rule(ColumnSteps const& steps, int end) {
     MergedColumns const merged(steps, end);
     NumberList const& start = merged.start_counts();
     // The numbers of best groups, and for each of these boards a random combination of the
@@ -303,9 +340,7 @@ inline CountRule CountRecurrences::prove_rule(ColumnSteps const& steps, std::vec
         // A recurrence never needs more numbers than there are merged columns
         if (nr_wanted > 4 * start.size() + 100) throw std::logic_error("Did not find a recurrence");
         while (best_groups.size() < nr_wanted) {
-            nr_bits = std::max(nr_bits, present.nr_bits());
-            size_t const nr_words = merged.nr_bits_needed(nr_bits) / 64 + 1;
-            if (nr_words > present.nr_words()) present = present.with_words(nr_words);
+            nr_bits = std::max(nr_bits, merged.make_room(present));
             NumberList combination(1, present.nr_words() + 2);
             NumberList const wide = present.with_words(combination.nr_words());
             for (size_t i = 0; i < start.size(); ++i) combination.add(0, wide.words(i), factors[i]);
@@ -321,13 +356,15 @@ inline CountRule CountRecurrences::prove_rule(ColumnSteps const& steps, std::vec
     if (polynomial.empty()) throw std::logic_error("Did not find a recurrence for the number of best groups");
     std::vector<BigNumber> series;
     int const first_width = (steps.width + end - 1) % 3 + 1;
-    for (int width = first_width; width < steps.width + end; width += 3) series.push_back(counts.at(width - 1));
+    for (int width = first_width; width < steps.width + end; width += 3) series.push_back(known_counts_.at(width - 1));
     size_t const nr_earlier = series.size();
     series.insert(series.end(), best_groups.begin(), best_groups.end());
+    known_counts_.resize(std::max(known_counts_.size(), first_width + 3 * (series.size() - 1)));
+    for (size_t i = 0; i < series.size(); ++i) known_counts_[first_width - 1 + 3 * i] = series[i];
     return rule_from(polynomial, series, first_width, 3, nr_earlier, degree(of_all_columns));
 }
 
-inline void CountRecurrences::join_rules(std::vector<BigNumber> const& counts) {
+inline void CountRecurrences::join_rules() {
     size_t nr_start = 0;
     int last_first_width = 0;
     for (CountRule const& rule: rules_) {
@@ -338,7 +375,7 @@ inline void CountRecurrences::join_rules(std::vector<BigNumber> const& counts) {
     // the 3 polynomials, with 3 board columns as step. So 3 * nr_start errors of 0 are enough
     size_t const nr_earlier = last_first_width - 1, nr_numbers = 4 * nr_start + 10;
     std::vector<BigNumber> series(nr_earlier + nr_numbers);
-    std::copy(counts.begin(), counts.begin() + std::min(counts.size(), series.size()), series.begin());
+    std::copy(known_counts_.begin(), known_counts_.begin() + std::min(known_counts_.size(), series.size()), series.begin());
     for (CountRule const& rule: rules_) {
         std::vector<BigNumber> numbers(rule.start);
         extend_series(rule.polynomial, numbers, series.size() / 3 + 1);
@@ -347,6 +384,27 @@ inline void CountRecurrences::join_rules(std::vector<BigNumber> const& counts) {
     Polynomial const polynomial = find_recurrence(std::vector<BigNumber>(series.begin() + nr_earlier, series.end()));
     if (polynomial.empty() || degree(polynomial) >= nr_start) return;
     rules_.assign(1, rule_from(polynomial, series, 1, 1, nr_earlier, 3 * nr_start));
+}
+
+inline std::vector<BigNumber> CountRecurrences::counts(int first_width, int last_width) const {
+    std::vector<BigNumber> result(last_width - first_width + 1);
+    for (CountRule const& rule: rules_) {
+        for (int width = (rule.first_width - 1) % rule.step + 1; width < rule.first_width && width <= last_width; width += rule.step)
+            if (width >= first_width) result[width - first_width] = known_counts_.at(width - 1);
+        // The last numbers. The one for rule.first_width + i * step is at place i % nr_needed
+        std::vector<BigNumber> last(rule.start);
+        size_t const nr_needed = degree(rule.polynomial);
+        for (size_t i = 0; rule.first_width + rule.step * i <= static_cast<size_t>(last_width); ++i) {
+            size_t const width = rule.first_width + rule.step * i;
+            if (i >= nr_needed) {
+                BigNumber next;
+                for (size_t j = 1; j <= nr_needed; ++j) next = next - rule.polynomial[j] * last[(i - j) % nr_needed];
+                last[i % nr_needed] = next;
+            }
+            if (width >= static_cast<size_t>(first_width)) result[width - first_width] = last[i % nr_needed];
+        }
+    }
+    return result;
 }
 
 inline void CountRecurrences::print_table(std::vector<CountRule const*> const& rules) const {

@@ -45,10 +45,15 @@ Give the program one or more board heights:
 
 For each width this finds the highest number of liberties and the number of groups that have as many. It supports heights from 1 to 24, but every next height needs about 2.4 times more memory: 0.8 GB for height 20 and 10 GB for height 23.
 
-To also see a group with the highest number of liberties, on the square board or on a board of another width:
+To also see a group with the highest number of liberties, on the square board or on boards of other widths:
 
     ./prove_liberties --count --solution 19
     ./prove_liberties --count --solution --width 20 19
+    ./prove_liberties --count --solution --width 20..23 19
+
+The number of groups is also calculated for boards that are much wider than high:
+
+    ./prove_liberties --count --width 998..1000 7
 
 To also see how the number of groups goes on for every wider board, as a [recurrence](prove_liberties/README.md#recurrences-for-the-number-of-best-groups):
 

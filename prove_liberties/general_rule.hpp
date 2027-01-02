@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -40,9 +41,10 @@ class GeneralRule {
 
     int first_width() const { return first_width_; }
     int liberties(int width) const {
-        int liberties = first_liberties_;
-        for (int i = 0; i < width - first_width_; ++i) liberties += steps_[i % steps_.size()];
-        return liberties;
+        int const nr_steps = steps_.size(), nr_widths = width - first_width_;
+        auto const end_rest = steps_.begin() + nr_widths % nr_steps;
+        return first_liberties_ + nr_widths / nr_steps * std::accumulate(steps_.begin(), steps_.end(), 0) +
+            std::accumulate(steps_.begin(), end_rest, 0);
     }
     // For example: General rule for width >= 4: 16 [+4 +6 +3]
     // These are the first width, its number of liberties and the steps after it

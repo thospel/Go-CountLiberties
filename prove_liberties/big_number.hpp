@@ -32,15 +32,17 @@ class BigNumber {
     // -b is the same as 1 more than b with all bits reversed
     friend BigNumber operator-(BigNumber const& a, BigNumber const& b) { return sum(a, b, ~UINT64_C(0)); }
     friend BigNumber operator*(BigNumber const& a, BigNumber const& b) {
-        size_t const nr_words = a.words_.size() + b.words_.size();
-        std::vector<uint64_t> words(nr_words, 0);
-        for (size_t i = 0; i < nr_words; ++i) {
+        if (a.is_negative()) return -(-a * b);
+        if (b.is_negative()) return -(a * -b);
+        std::vector<uint64_t> words(a.words_.size() + b.words_.size(), 0);
+        for (size_t i = 0; i < a.words_.size(); ++i) {
             uint64_t carry = 0;
-            for (size_t j = 0; i + j < nr_words; ++j) {
-                unsigned __int128 const product = static_cast<unsigned __int128>(a.word(i)) * b.word(j) + words[i + j] + carry;
+            for (size_t j = 0; j < b.words_.size(); ++j) {
+                unsigned __int128 const product = static_cast<unsigned __int128>(a.words_[i]) * b.words_[j] + words[i + j] + carry;
                 words[i + j] = static_cast<uint64_t>(product);
                 carry = product >> 64;
             }
+            words[i + b.words_.size()] = carry;
         }
         return BigNumber(std::move(words));
     }
@@ -58,17 +60,23 @@ class BigNumber {
 
     std::string to_string() const {
         if (is_negative()) return "-" + (-*this).to_string();
+        // As many digits at a time as fit in 32 bits, because dividing 64 bits is fast
+        uint64_t const BILLION = 1000000000;
+        int const NR_DIGITS = 9;
         std::string digits;
         std::vector<uint64_t> words(words_);
         do {
             uint64_t rest = 0;
             for (size_t i = words.size(); i-- > 0; ) {
-                unsigned __int128 const part = static_cast<unsigned __int128>(rest) << 64 | words[i];
-                words[i] = static_cast<uint64_t>(part / 10);
-                rest = part % 10;
+                uint64_t const high = rest << 32 | words[i] >> 32;
+                uint64_t const low = high % BILLION << 32 | (words[i] & UINT32_MAX);
+                words[i] = high / BILLION << 32 | low / BILLION;
+                rest = low % BILLION;
             }
-            digits.push_back('0' + static_cast<int>(rest));
-        } while (std::any_of(words.begin(), words.end(), [](uint64_t word) { return word != 0; }));
+            for (int i = 0; i < NR_DIGITS; ++i, rest /= 10) digits.push_back('0' + static_cast<int>(rest % 10));
+            while (words.size() > 1 && words.back() == 0) words.pop_back();
+        } while (words.back() != 0);
+        while (digits.size() > 1 && digits.back() == '0') digits.pop_back();
         std::reverse(digits.begin(), digits.end());
         return digits;
     }

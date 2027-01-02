@@ -244,8 +244,8 @@ class GroupSearch {
     // column. Only for a search without last width
     int earlier_width_with_same_columns();
     // Adds 3 board columns and gives all steps. Only if the columns after the present width
-    // are the same as after an earlier one
-    ColumnSteps add_repeating_board_columns();
+    // are the same as after an earlier one. Calls after_board_column() after each of them
+    ColumnSteps add_repeating_board_columns(std::function<void()> const& after_board_column = []() {});
     // A random one of these best groups. Each has the same chance
     template <class Random>
     Stones random_best_group(int width, Random& random) const;
@@ -590,7 +590,7 @@ inline LongList<ColumnSteps::Next> GroupSearch::steps_between(PackedColumns cons
     return steps;
 }
 
-inline ColumnSteps GroupSearch::add_repeating_board_columns() {
+inline ColumnSteps GroupSearch::add_repeating_board_columns(std::function<void()> const& after_board_column) {
     auto without_counts = [&]() {
         PackedColumns packed(columns_.size());
         for (size_t i = 0; i < packed.size(); ++i) packed[i] = columns_[i].column;
@@ -618,6 +618,7 @@ inline ColumnSteps GroupSearch::add_repeating_board_columns() {
             steps.next.push_back(steps_between(before, after, row));
             before.swap(after);
         }
+        after_board_column();
     }
     int const added_waste = limits_.reference_waste(width_) - limits_.reference_waste(steps.width);
     for (ChainColumn::Packed& packed: repeated) packed = ChainColumn::with_added_waste(packed, added_waste);
