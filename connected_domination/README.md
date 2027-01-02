@@ -39,7 +39,3 @@ On Windows the command is usually `py check_repair.py`. The program first shows 
 For a smaller test, give the program the number of vertices and the number of sets for each pattern of filled rows and columns. For example, this takes only a few seconds:
 
     python3 check_repair.py 56 30
-
-## Contact
-
-Questions and remarks for Ton Hospel are welcome as an [issue](https://github.com/thospel/Go-CountLiberties/issues) in this repository.
