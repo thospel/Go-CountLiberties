@@ -23,19 +23,22 @@ The other lemmas are right, except for a few [small slips](REPAIRS.md#6-small-sl
 ## What is here
 
 * [REPAIRS.md](REPAIRS.md) explains the three steps, each with a counterexample that is small enough to check by hand, and gives the repaired proofs. You only need the paper to read it.
-* [check_repair.cpp](check_repair.cpp) is a program that shows the counterexamples and carries out the repaired steps on many sets.
+* [check_repair.py](check_repair.py) is a Python program that shows the counterexamples and carries out the repaired steps on many sets.
 * [LEAN.md](LEAN.md) explains the Lean proof: what exactly is proven, how you can check it, and which theorem in Lean belongs to which lemma of the paper. The proof itself is in [GridDomination](GridDomination).
 
 You don't need the rest of this repository, which is about the game of Go. It does contain [another proof](../prove_liberties/PROOF.md) of the same formula, which is independent of the one here. Since that proof is about Go, [one of its sections](../prove_liberties/PROOF.md#the-theorem-in-graph-theory) explains why the two problems are equivalent.
 
 ## Trying the repairs with a program
 
-If you want to see the counterexamples and the repaired steps at work without installing Lean, you can use the small program [check_repair.cpp](check_repair.cpp). It is only a test on many grids, and the proof doesn't depend on it. To compile and run it you need a C++17 compiler:
+If you want to see the counterexamples and the repaired steps at work without installing Lean, you can use the small program [check_repair.py](check_repair.py). It is only a test on many grids, and the proof doesn't depend on it. It needs Python 3.12 or later, and no other packages:
 
-    g++ -std=c++17 -O2 -o check_repair check_repair.cpp
-    ./check_repair 90 150
+    python3 check_repair.py
 
-This takes about a minute. The program first shows the counterexamples, and then carries out the repaired steps on random minimum sets for all grids with at most 90 vertices. It checks the result of every step, and ends with `No step failed.`
+On Windows the command is usually `py check_repair.py`. The program first shows the counterexamples, and then carries out the repaired steps on random minimum sets, and on the same sets with 1 or 2 extra stones, for all grids with at most 90 vertices. It checks the result of every step, counts how often each case of lemma A occurs, and ends with `No step failed.` This takes less than a minute on a computer with 4 processors, and a few minutes with one. Meanwhile the program reports every 10 seconds how far it is.
+
+For a smaller test, give the program the number of vertices and the number of sets for each pattern of filled rows and columns. For example, this takes only a few seconds:
+
+    python3 check_repair.py 56 30
 
 ## Contact
 
