@@ -28,9 +28,9 @@ The other lemmas are right, except for a few [small slips](REPAIRS.md#6-small-sl
 
 You don't need the rest of this repository, which is about the game of Go. It does contain [another proof](../prove_liberties/PROOF.md) of the same formula, which is independent of the one here. Since that proof is about Go, [one of its sections](../prove_liberties/PROOF.md#the-theorem-in-graph-theory) explains why the two problems are equivalent.
 
-## The program
+## Trying the repairs with a program
 
-The program needs only a C++17 compiler:
+If you want to see the counterexamples and the repaired steps at work without installing Lean, you can use the small program [check_repair.cpp](check_repair.cpp). It is only a test on many grids, and the proof doesn't depend on it. To compile and run it you need a C++17 compiler:
 
     g++ -std=c++17 -O2 -o check_repair check_repair.cpp
     ./check_repair 90 150
